@@ -235,6 +235,11 @@ render_frame:
     jl small_window
     cmp dword ptr [rip+winh],750
     jl small_window
+    cmp dword ptr [rip+explorer_mode],0
+    je overview_layout
+    call render_explorer
+    jmp frame_footer
+overview_layout:
     mov eax,[rip+winw]
     sub eax,64
     xor edx,edx
@@ -425,6 +430,17 @@ paused_header:
     mov r9, INK
     call draw_text
 header_sub:
+    mov rcx,[rip+font_small]
+    call select_font
+    mov ecx,510
+    mov edx,57
+    lea r8,[rip+exp_nav]
+    cmp dword ptr [rip+explorer_mode],0
+    je header_nav_text
+    lea r8,[rip+exp_nav_back]
+header_nav_text:
+    mov r9d,LIME
+    call draw_text
     # INVOKE select_font | Q:font_small
     mov rcx, qword ptr [rip+font_small]
     call select_font
@@ -722,10 +738,12 @@ axis_units:
  panel_done:
 leave
 # format_value(metric id, rate flag). Bounded output buffer (64 bytes).
-enter format_value
-    mov [rsp+96],edx
+format_value:
     lea rax,[rip+render_values]
     mov eax,[rax+rcx*4]
+    jmp format_value_raw
+enter format_value_raw
+    mov [rsp+96],edx
     test eax,eax
     js format_missing
     mov [rsp+104],eax
@@ -779,6 +797,9 @@ find_scale:
     imul rcx,480
     lea rax,[rip+render_history]
     add rax,rcx
+    mov rcx,rax
+find_scale_ptr:
+    mov rax,rcx
     mov edx,[rip+scale]
     mov ecx,120
 scale_loop:
@@ -791,11 +812,13 @@ scale_loop:
     mov [rip+scale],edx
     ret
 # graph_series(metric, color). Split line at every invalid sample.
-enter graph_series
+graph_series:
     imul rcx,480
     lea rax,[rip+render_history]
-    add rax,rcx
-    mov [rsp+96],rax
+    add rcx,rax
+    jmp graph_series_ptr
+enter graph_series_ptr
+    mov [rsp+96],rcx
     mov [rsp+104],edx
     xor ecx,ecx
     mov edx,2

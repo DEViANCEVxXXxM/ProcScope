@@ -1,5 +1,5 @@
 # A single producer owns every provider and history. The UI never holds
-# the lock while an OS provider is queried. Snapshots are copied in ~5 KiB.
+# the lock while an OS provider is queried. Snapshots are copied in bounded snapshot.
 enter start_worker
     # Initialize empty renderer snapshot before the first paint.
     lea rax,[rip+render_snapshot]
@@ -12,6 +12,8 @@ worker_init_render:
     mov dword ptr [rip+render_next_slot],0
     mov dword ptr [rip+render_core_count],0
     mov dword ptr [rip+render_ram_total],0
+    mov dword ptr [rip+render_registry_count],0
+    mov dword ptr [rip+render_registry_overflow],0
     xor ecx,ecx
     mov edx,1
     xor r8d,r8d

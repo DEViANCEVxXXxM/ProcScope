@@ -1,36 +1,51 @@
-# Architecture / 0.2.0
+# Architecture — 0.3.0
 
-```mermaid
-flowchart LR
-    W[Win32 message loop] --> U[UI timer 250 ms]
-    P[Worker: CPU / RAM / PDH / network / power] --> H[Worker-owned 9 x 120 history]
-    H --> S[Published snapshot under SRW lock]
-    U --> C[Try-lock and copy changed snapshot]
-    S --> C
-    C --> R[WM_PAINT / GDI / seven panel descriptors]
-    W -->|Pause generation / stop event| P
+## Ownership and flow
+
+```
+WinAPI / PDH / DXGI -> telemetry worker -> aggregate metrics + device registry
+                                          -> chronological history
+                                          -> published snapshot (SRW lock)
+                                              -> UI private copy (try-lock)
+                                              -> Overview / Device Explorer
 ```
 
-The worker exclusively owns provider handles, rate baselines, current values and history. It collects approximately once per second plus API latency. A bounded 4,636-byte snapshot is copied under an SRW exclusive lock, which is never held over OS collection calls. The UI tries the lock and skips refresh on contention. Paint only reads its private copy. The UI timer invalidates only when a new sample is received. The generation counter rejects publications from before pause/resume and inserts an invalid history slot on resume. Shutdown signals the worker, joins it, then releases handles. An indefinitely blocked system provider could delay shutdown; no timeout/forced termination is used.
+Worker collection is approximately every 1000 ms plus API execution time. UI polls for changed snapshots every 250 ms, paints only on changes/input/OS requests. The lock protects snapshot copying only. Stop is an event plus worker join. Pause generation prevents publishing data across pause/resume and inserts an explicit gap. No hardware call is made by the renderer. CPU brand is queried once by CPUID at startup.
 
-| ID | Metric | Unit |
-|---|---|---|
-| 0 | CPU busy | percent |
-| 1 | Physical memory load | percent |
-| 2 / 3 | Disk read / write | KiB/s |
-| 4 / 5 | Network receive / transmit | KiB/s |
-| 6 | Battery charge | percent |
-| 7 | Busiest observed physical GPU engine | percent |
-| 8 | Observed dedicated GPU memory usage | MiB |
+## Snapshot ABI
 
-Every history row is a 120-entry int32 ring; -1 is missing. GPU uses `GPU Engine(*)` wildcard PDH values, validates CStatus, parses the PID prefix, groups by the complete adapter/physical/engine suffix and sums hundredths of a percent per engine, capped at 100%. The maximum group is reported, rather than summing different parallel engines. A bounded 4096-entry open-addressed hash table uses string comparison to resolve collisions. VRAM sums valid `GPU Adapter Memory(*)` dedicated usage byte values and converts to MiB. CPU bars filter numeric group/processor names from `Processor Information(*)` (no `_Total` entries) and retain up to 64 entries in PDH enumeration order. RAM adds used and total MiB; AC status is distinct from battery charge. All optional wildcard reads use an aligned 1 MiB workspace; an oversized response is missing, not a partial sample.
+The v0.2 aggregate block (4,636 bytes) is preserved: chronological index, sample count, nine current metrics and 9 x 120 signed 32-bit samples, current CPU bars, RAM amounts and AC state. v0.3 appends 8 bytes for registry count/overflow, then 128 records of 1,216 bytes. Total: 160,292 bytes (checked at assembly time). Worker, published and UI each have a copy. Values >= 0 are valid, -1 is missing. Ring slot is shared; each channel writes at the same chronological slot. New records start with all historical samples missing. All existing current values are invalidated before each collection; disconnected records receive gaps instead of being overwritten by another device.
 
-CPU totals use delta(kernel + user - idle) / delta(kernel + user). Network uses cumulative 64-bit octet counters and elapsed milliseconds. PDH provides disk rates. The existing topology fingerprint is not a full per-interface reset tracker. Layout uses a three-column span table and reusable panel/graph rendering. Metric slots and descriptors remain fixed for this version; independent per-device histories are a future design boundary.
+| Record offset | Field |
+| ---: | --- |
+| 0 | kind: 1 CPU, 2 disk, 3 network, 4 GPU |
+| 4, 8 | channel 1, channel 2 (signed 32-bit) |
+| 12 | seen in current provider collection (not necessarily valid data) |
+| 16 | bounded key, 96 bytes including NUL |
+| 112, 592 | history channels, 120 x int32 each |
+| 1072, 1080, 1088 | prior NIC RX bytes, TX bytes, monotonic ms |
+| 1096 | previous NIC sample sequence |
+| 1104 | display label, 96 bytes |
+| 1200 | optional DXGI dedicated capacity in MiB (-1 missing for GPU) |
+| 1204 | disk metadata attempt flag |
 
-## Windows API references
+Registry keys: exact PDH `group,processor`, numbered PhysicalDisk instance, hexadecimal full NIC LUID, GPU suffix through `_phys_N` (excluding engine). Keys are session-scoped; no persistent hardware identity is claimed. Append-only registry preserves selection and history through enumeration-order changes; no slot recycling. Capacity warning is sticky. Missing counters/oversize arrays are not replaced with fabricated values.
 
-- [PdhAddEnglishCounterA](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhaddenglishcountera)
-- [PdhGetFormattedCounterArrayA](https://learn.microsoft.com/en-us/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarraya)
-- [PDH_FMT_COUNTERVALUE_ITEM_A](https://learn.microsoft.com/en-us/windows/win32/api/pdh/ns-pdh-pdh_fmt_countervalue_item_a)
-- [DwmSetWindowAttribute](https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmsetwindowattribute)
-- [GetSystemTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getsystemtimes)
+## Providers
+
+- Aggregate CPU uses deltas of GetSystemTimes; core samples from Processor Information wildcard (first 64 logical CPU instances).
+- RAM uses GlobalMemoryStatusEx. Battery and AC use GetSystemPowerStatus.
+- PDH English paths for disk total and wildcard read/write, GPU Engine utilization, GPU Adapter Memory dedicated usage. Array workspace 1 MiB. Per-process engine rates are grouped by full engine identity, summed and capped to 100%, then max per GPU key and across all adapters. VRAM units MiB.
+- DXGI 1.0 factory/adapter enumeration every 15 published sample indices, bounded 16; COM interfaces released. DXGI_ADAPTER_DESC x64 offsets: description 0, dedicated bytes 272, LUID 296. Match numeric high/low LUID for phys_0 only. Adapter-level capacity is not a budget. No D3D device is created.
+- Physical disk metadata is queried once per observed instance using CreateFileA access=0 and IOCTL_STORAGE_QUERY_PROPERTY (StorageDeviceProperty, standard query). Bounded response, validated ProductIdOffset; no data-sector access or elevation. Failure leaves original PDH label.
+- NIC uses GetIfTable2; hardware Ethernet/Wi-Fi, excludes filter interfaces. MIB_IF_ROW2 stride 1352, table offset 8, flags 1152, operational status 1156, type 1128, RX 1208, TX 1280. Individual baselines keyed by LUID; require consecutive up samples and monotonic counters. Rates use actual elapsed milliseconds. Aggregate resets on topology changes. FreeMibTable on success.
+
+## UI
+
+Overview is unchanged from v0.2 apart from navigation. Device Explorer uses four category tabs and 15 rows/page; arrow/page keys and mouse selection. Independent channel scales avoid mixing GPU percent with memory MiB. Rate graphs scale to history maximum (minimum 64 KiB/s); dedicated memory scale includes available DXGI capacity. Invalid points split lines. Fixed percentages 0–100. GDI double buffering and system caption buttons. Min tested client 1020 x 750 (mocked geometry); no DPI scaling yet.
+
+## Verification
+
+`tests/run_linux.py` assembles actual routines for Linux, omitting COFF unwind directives, and links Microsoft x64 ABI mocks. It checks numeric telemetry, registry identity and bounds, reorder/removal, DXGI LUID matching, disk metadata, snapshot/control flow, Explorer hit testing and GDI call geometry. This is not a Windows execution test, concurrency stress test, real sensor validation or visual snapshot. `tests/verify_pe.py` checks PE32+ AMD64 GUI, ASLR/NX and system DLL imports. See WINDOWS-TEST.md.
+
+API references: [PDH wildcard arrays](https://learn.microsoft.com/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw), [DXGI adapter descriptor](https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc), [storage descriptor](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntddstor/ns-ntddstor-_storage_device_descriptor).

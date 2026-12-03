@@ -46,6 +46,12 @@ init_done:
     lea rcx,[rip+core_path]
     lea rdx,[rip+core_handle]
     call add_optional_counter
+    lea rcx,[rip+disk_dev_read_path]
+    lea rdx,[rip+disk_dev_read]
+    call add_optional_counter
+    lea rcx,[rip+disk_dev_write_path]
+    lea rdx,[rip+disk_dev_write]
+    call add_optional_counter
 init_return:
 leave
 enter shutdown_telemetry
@@ -62,6 +68,15 @@ enter sample_all
     call publish_sample
 leave
 enter collect_metrics
+    call registry_clear
+    mov eax,[rip+sample_count]
+    xor edx,edx
+    mov ecx,15
+    div ecx
+    test edx,edx
+    jnz skip_dxgi_refresh
+    call refresh_dxgi
+skip_dxgi_refresh:
     mov dword ptr [rip+core_count],0
     mov dword ptr [rip+ac_state],-1
     mov dword ptr [rip+ram_total_mib],0
@@ -80,6 +95,7 @@ clear_values:
 leave
 # Append an explicit discontinuity on resume; no provider calls here.
 enter publish_gap
+    call registry_clear
     lea rax,[rip+values]
     mov ecx,9
 clear_gap:
@@ -90,6 +106,7 @@ clear_gap:
     call publish_sample
 leave
 enter publish_sample
+    call registry_publish
     # Single producer; shared chronological slot.
     lea r8,[rip+values]
     lea r9,[rip+history]
@@ -191,6 +208,12 @@ enter sample_disk
     call sample_gpu
     call sample_vram
     call sample_cores
+    mov rcx,[rip+disk_dev_read]
+    mov edx,4
+    call sample_disk_devices
+    mov rcx,[rip+disk_dev_write]
+    mov edx,8
+    call sample_disk_devices
     jmp disk_done
 disk_baseline:
     mov dword ptr [rip+pdh_ready],1
@@ -266,6 +289,7 @@ net_collected:
     mov [rsp+104],r9
     mov [rsp+112],r10
     mov [rsp+120],r11
+    call registry_network
     # INVOKE FreeMibTable | Q:iftable
     mov rcx, qword ptr [rip+iftable]
     call FreeMibTable
@@ -502,6 +526,7 @@ enter sample_gpu
     mov ecx,100
     div ecx
     mov [rip+values+28],eax
+    call registry_gpu_engines
  gpu_done:
 leave
 enter sample_vram
@@ -510,7 +535,10 @@ enter sample_vram
     call read_array
     test eax,eax
     jz vram_done
+    mov [rsp+96],eax
     mov ecx,eax
+    call registry_gpu_memory
+    mov ecx,[rsp+96]
     lea rdx,[rip+array_buffer]
     xor r8d,r8d
     xor r9d,r9d
@@ -577,6 +605,17 @@ enter sample_cores
     mov eax,-1
  core_save:
     mov [r9+r10*4],eax
+    mov [rsp+96],rcx
+    mov [rsp+104],rdx
+    mov [rsp+112],r9
+    mov [rsp+120],r10
+    mov rcx,[rdx]
+    mov edx,eax
+    call registry_core
+    mov rcx,[rsp+96]
+    mov rdx,[rsp+104]
+    mov r9,[rsp+112]
+    mov r10,[rsp+120]
     inc r10d
     cmp r10d,64
     je cores_publish

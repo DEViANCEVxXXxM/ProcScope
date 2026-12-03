@@ -1,7 +1,9 @@
 .intel_syntax noprefix
 .text
-.equ SNAP_BYTES,4636
-.equ SNAP_DWORDS,1159
+.equ REG_CAP,128
+.equ REG_SIZE,1216
+.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE
+.equ SNAP_DWORDS,SNAP_BYTES/4
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
 .macro enter name
@@ -17,6 +19,7 @@
 .seh_endproc
 .endm
 enter start
+    call init_cpu_name
     # INVOKE GetModuleHandleA | 0
     mov rcx, 0
     call GetModuleHandleA
@@ -138,6 +141,8 @@ enter wndproc
     je wm_minmax
     cmp edx,0x100
     je wm_key
+    cmp edx,0x201
+    je wm_click
     # INVOKE DefWindowProcA | L:96 | L:104 | L:112 | L:120
     mov rcx, qword ptr [rsp+96]
     mov rdx, qword ptr [rsp+104]
@@ -178,9 +183,24 @@ wm_timer:
     mov r8, 0
     call InvalidateRect
     jmp wp_zero
+wm_click:
+    mov eax,[rsp+120]
+    movsx ecx,ax
+    sar eax,16
+    mov edx,eax
+    call explorer_click
+    test eax,eax
+    jnz key_redraw
+    jmp wp_zero
 wm_key:
     cmp qword ptr [rsp+112],32
-    jne wp_zero
+    je key_pause
+    mov ecx,[rsp+112]
+    call explorer_key
+    test eax,eax
+    jnz key_redraw
+    jmp wp_zero
+key_pause:
     # Ignore auto-repeat.
     bt qword ptr [rsp+120],30
     jc wp_zero
@@ -234,6 +254,9 @@ wp_zero:
 wp_return:
 leave
 .include "telemetry.inc"
+.include "registry.inc"
+.include "hardware.inc"
 .include "worker.inc"
 .include "ui.inc"
+.include "explorer.inc"
 .include "data.inc"

@@ -45,6 +45,6 @@ for i in range(size//20):
     imports.add(b[name:b.index(b'\0', name)].decode('ascii').lower())
 else:
     raise SystemExit('FAIL: unterminated import table')
-expected = {'kernel32.dll', 'user32.dll', 'gdi32.dll', 'pdh.dll', 'iphlpapi.dll', 'dwmapi.dll'}
+expected = {'kernel32.dll', 'user32.dll', 'gdi32.dll', 'pdh.dll', 'iphlpapi.dll', 'dwmapi.dll', 'dxgi.dll'}
 require(imports == expected, f'unexpected import set: {imports}')
 print(f'PASS: PE32+ AMD64 GUI, ASLR/NX, no CLR, expected imports; {len(b)} bytes')
