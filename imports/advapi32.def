@@ -2,3 +2,9 @@ LIBRARY advapi32.dll
 EXPORTS
     RegGetValueA
     RegSetKeyValueA
+    StartTraceA
+    OpenTraceA
+    EnableTraceEx2
+    ProcessTrace
+    CloseTrace
+    ControlTraceA

@@ -1,4 +1,12 @@
-# Windows validation — v0.7.0
+# v0.8.0 Windows acceptance additions
+
+- Verify F and Studio capture button start/stop and status; check ETW permission failures do not affect hardware telemetry. Start capture only explicitly; verify no automatic start after restart.
+- Focus a DXGI game in borderless mode; inspect PID, call cadence, mean interval and 1% low after warm-up. Compare with a separate PresentMon measurement of CPU present cadence on the same swapchain; do not compare blindly against Displayed FPS. Check target switch, alt-tab, pause/resume, stale data, close-to-tray and exit. Check that stopping capture removes the HUD timing strip and the owned ETW session.
+- Verify slider dragging at both ends; alpha 0 uses color key, other values change entire HUD opacity. Drag HUD on monitor map, test secondary monitor and compact window with Full preset and capture active. Original icon must remain.
+- Measure game performance, 240 Hz input latency, self CPU and memory with capture off/on; no performance guarantees yet.
+- If error 5 appears, ETW permissions are insufficient. Normal hardware operation must remain available.
+
+# Windows validation — v0.8.0
 
 Run as a normal non-elevated user. Use the bundled EXE or build locally. Record Windows version, screen resolution, DPI, hardware and driver. Linux mock tests are not live Windows validation.
 

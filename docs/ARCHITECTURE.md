@@ -37,3 +37,7 @@ The overlay is a hardware HUD, not a frame analyzer. No game code or memory is t
 ## Tests and limitations
 
 `tests/run_linux.py` strips Windows object metadata from the same assembly modules and links them against ABI-compatible mocks; C is not shipped as part of the runtime. Tests cover existing telemetry, counter reset and gap handling, registry bounds and identity, DXGI metadata and software exclusion, navigation and area polygon bounds, dense 64-thread sorting, simulated DPI geometry, process resource calculations, per-slot supplemental telemetry, GPU class grouping, history statistics and hover geometry. PE checks verify machine, GUI subsystem, import allowlist, ASLR/NX and lack of CLR header. These do not validate real GDI rasterization, actual counters, Windows scheduling or long-run resource usage. See Windows checklist.
+
+## v0.8 frame observer
+
+Explicit UI-controlled real-time ETW session; consumer callback filters DXGI PresentStart events by PID and one chain. A separate SRW lock protects the bounded 512-interval ring, never hardware queries. UI tries the lock, copies data, then computes statistics. Loss checks use session properties on the consumer thread. HUD preview and HUD share the timing renderer. The 250 ms frame refresh invalidates Studio/HUD, not other dashboard pages unless hardware changed. This preview measures call cadence only. See README for semantic limitations.

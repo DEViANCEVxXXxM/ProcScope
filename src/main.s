@@ -176,6 +176,10 @@ enter wndproc
     je wm_leave
     cmp edx,0x201
     je wm_click
+    cmp edx,0x202
+    je wm_release
+    cmp edx,0x215
+    je wm_capture_changed
     cmp edx,0x02e0
     je wm_dpi
     cmp edx,0x20a
@@ -211,10 +215,12 @@ wm_timer:
     jne wp_zero
     cmp dword ptr [rip+paused],0
     jne wp_zero
+    call frame_refresh
+    mov [rsp+128],eax
     call refresh_snapshot
-    test eax,eax
+    mov [rsp+124],eax
+    or eax,[rsp+128]
     jz wp_zero
-    mov dword ptr [rip+frame_valid],0
     cmp dword ptr [rip+hud_visible],0
     je timer_main
     mov rcx,[rip+hud_window]
@@ -222,7 +228,11 @@ wm_timer:
     xor r8d,r8d
     call InvalidateRect
 timer_main:
-    mov rcx,[rsp+96]
+    cmp dword ptr [rsp+124],0
+    jne 1f
+    cmp dword ptr [rip+nav_selected],-6 # only Studio consumes frame metrics
+    jne wp_zero
+1:  mov rcx,[rsp+96]
     call IsWindowVisible
     test eax,eax
     jz wp_zero
@@ -254,6 +264,8 @@ wm_taskbar:
     call show_main
     jmp wp_zero
 wm_move:
+    cmp dword ptr [rip+studio_dragging],0
+    jne wm_drag
     # Track leave once per entry. 24-byte TRACKMOUSEEVENT (Win64).
     cmp dword ptr [rip+mouse_tracking],0
     jne mouse_coords
@@ -307,25 +319,50 @@ wm_wheel:
 wheel_go:
     call explorer_key
     jmp key_redraw
+wm_drag:
+    test dword ptr [rsp+112],1
+    jz wm_release
+    call mouse_logical
+    call studio_drag
+    jmp key_redraw
+wm_release:
+    cmp dword ptr [rip+studio_dragging],0
+    je wp_zero
+    mov dword ptr [rip+studio_dragging],0
+    call ReleaseCapture
+    jmp wp_zero
+wm_capture_changed:
+    mov dword ptr [rip+studio_dragging],0
+    jmp wp_zero
 wm_click:
-    mov eax,[rsp+120]
+    call mouse_logical
+    call explorer_click
+    mov [rsp+128],eax
+    cmp dword ptr [rip+studio_dragging],0
+    je 1f
+    mov rcx,[rsp+96]
+    call SetCapture
+1:  cmp dword ptr [rsp+128],0
+    jne key_redraw
+    jmp wp_zero
+mouse_logical:
+    mov eax,[rsp+128]
     movsx ecx,ax
     sar eax,16
-    mov [rsp+128],eax
+    mov r10d,eax
     imul eax,ecx,96
     cdq
     idiv dword ptr [rip+ui_dpi]
     mov ecx,eax
-    mov eax,[rsp+128]
+    mov eax,r10d
     imul eax,96
     cdq
     idiv dword ptr [rip+ui_dpi]
     mov edx,eax
-    call explorer_click
-    test eax,eax
-    jnz key_redraw
-    jmp wp_zero
+    ret
 wm_key:
+    cmp qword ptr [rsp+112],'F'
+    je local_frames
     cmp qword ptr [rsp+112],'D'
     je local_disk_sensor
     cmp qword ptr [rsp+112],'O'
@@ -337,6 +374,11 @@ wm_key:
     test eax,eax
     jnz key_redraw
     jmp wp_zero
+local_frames:
+    bt qword ptr [rsp+120],30
+    jc wp_zero
+    call frame_toggle
+    jmp key_redraw
 local_disk_sensor:
     bt qword ptr [rsp+120],30
     jc wp_zero
@@ -417,6 +459,7 @@ close_now:
     call DestroyWindow
     jmp wp_zero
 wm_destroy:
+    call frame_stop
     call cleanup_background
     # INVOKE KillTimer | L:96 | 1
     mov rcx, qword ptr [rsp+96]
@@ -445,4 +488,5 @@ leave
 .include "sensor_ui.inc"
 .include "background.inc"
 .include "studio.inc"
+.include "frames.inc"
 .include "data.inc"

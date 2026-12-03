@@ -25,3 +25,7 @@ EXPORTS
     LoadLibraryExA
     GetProcAddress
     FreeLibrary
+    GetLastError
+    GetCurrentProcessId
+    QueryPerformanceCounter
+    QueryPerformanceFrequency

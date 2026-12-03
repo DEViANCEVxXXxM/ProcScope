@@ -1,0 +1,563 @@
+# Experimental DXGI PresentStart observer. Explicit opt-in; no injection.
+# ETW ABI: Windows x64 EVENT_TRACE_PROPERTIES (120), EVENT_TRACE_LOGFILEA (456),
+# EVENT_RECORD header (80), UserDataLength +86, UserData +96.
+# UI thread controls session and reads results; callback owns samples under lock.
+.text
+enter frame_reset
+    mov qword ptr [rip+frame_chain],0
+    mov qword ptr [rip+frame_last],0
+    mov dword ptr [rip+frame_count],0
+    mov dword ptr [rip+frame_head],0
+leave
+enter frame_start
+    lea rcx,[rip+frame_freq]
+    call QueryPerformanceFrequency
+    test eax,eax
+    jz frame_start_bad
+    call GetCurrentProcessId
+    mov [rip+frame_self],eax
+    mov r8d,eax
+    lea rcx,[rip+frame_name]
+    lea rdx,[rip+frame_namefmt]
+    call wsprintfA
+    # Zero properties before reuse. Name supplied separately by StartTrace.
+    lea rax,[rip+frame_props]
+    mov ecx,32
+1:  mov qword ptr [rax],0
+    add rax,8
+    dec ecx
+    jnz 1b
+    mov dword ptr [rip+frame_props],256
+    mov dword ptr [rip+frame_props+40],1 # QPC
+    mov dword ptr [rip+frame_props+44],0x20000
+    mov dword ptr [rip+frame_props+48],64 # KiB per buffer
+    mov dword ptr [rip+frame_props+52],4
+    mov dword ptr [rip+frame_props+56],64
+    mov dword ptr [rip+frame_props+64],0x100 # real time
+    mov dword ptr [rip+frame_props+68],1
+    mov dword ptr [rip+frame_props+116],120
+    lea rcx,[rip+frame_session]
+    lea rdx,[rip+frame_name]
+    lea r8,[rip+frame_props]
+    call StartTraceA
+    test eax,eax
+    jnz frame_start_error
+    lea rax,[rip+frame_log]
+    mov ecx,57
+1:  mov qword ptr [rax],0
+    add rax,8
+    dec ecx
+    jnz 1b
+    lea rax,[rip+frame_name]
+    mov [rip+frame_log+8],rax
+    mov dword ptr [rip+frame_log+28],0x10001100 # real-time + event record + raw timestamps
+    lea rax,[rip+frame_event]
+    mov [rip+frame_log+432],rax
+    lea rax,[rip+frame_buffer]
+    mov [rip+frame_log+408],rax
+    lea rcx,[rip+frame_log]
+    call OpenTraceA
+    cmp rax,-1
+    je frame_open_error
+    mov [rip+frame_consumer],rax
+    mov rcx,[rip+frame_session]
+    lea rdx,[rip+frame_dxgi]
+    mov r8d,1
+    mov r9d,5
+    mov qword ptr [rsp+32],2 # DXGI Events keyword
+    mov qword ptr [rsp+40],0
+    mov qword ptr [rsp+48],0
+    mov qword ptr [rsp+56],0
+    call EnableTraceEx2
+    test eax,eax
+    jnz frame_enable_error
+    call frame_reset
+    mov dword ptr [rip+frame_pid],0
+    mov dword ptr [rip+frame_lost],0
+    mov qword ptr [rip+frame_last_query],0
+    mov dword ptr [rip+frame_error],0
+    mov dword ptr [rip+frame_done],0
+    mov dword ptr [rip+frame_on],1
+    xor ecx,ecx
+    xor edx,edx
+    lea r8,[rip+frame_thread_main]
+    xor r9d,r9d
+    mov qword ptr [rsp+32],0
+    mov qword ptr [rsp+40],0
+    call CreateThread
+    test rax,rax
+    jz frame_open_error2
+    mov [rip+frame_thread],rax
+    jmp frame_start_exit
+frame_open_error2:
+    call GetLastError
+    jmp frame_enable_error
+frame_open_error:
+    call GetLastError
+    mov [rip+frame_error],eax
+    jmp frame_start_cleanup
+frame_enable_error:
+    mov [rip+frame_error],eax
+    mov rcx,[rip+frame_consumer]
+    call CloseTrace
+    mov qword ptr [rip+frame_consumer],-1
+frame_start_cleanup:
+    mov rcx,[rip+frame_session]
+    xor edx,edx
+    lea r8,[rip+frame_props]
+    mov r9d,1
+    call ControlTraceA
+    mov qword ptr [rip+frame_session],0
+    mov dword ptr [rip+frame_on],0
+    jmp frame_start_exit
+frame_start_bad:
+    mov eax,1
+frame_start_error:
+    mov [rip+frame_error],eax
+frame_start_exit:
+leave
+enter frame_stop
+    cmp dword ptr [rip+frame_on],0
+    je frame_stop_exit
+    mov dword ptr [rip+frame_on],0
+    # CloseTrace cancels the consumer; then stop only our owned session.
+    mov rcx,[rip+frame_consumer]
+    call CloseTrace
+    mov rcx,[rip+frame_session]
+    xor edx,edx
+    lea r8,[rip+frame_props]
+    mov r9d,1
+    call ControlTraceA
+    mov rcx,[rip+frame_thread]
+    mov edx,-1
+    call WaitForSingleObject
+    mov rcx,[rip+frame_thread]
+    call CloseHandle
+    mov qword ptr [rip+frame_thread],0
+    mov qword ptr [rip+frame_session],0
+    mov qword ptr [rip+frame_consumer],-1
+    call frame_reset
+    mov dword ptr [rip+frame_plot_count],0
+    mov dword ptr [rip+frame_rate],-1
+    mov dword ptr [rip+frame_ms],-1
+    mov dword ptr [rip+frame_low],-1
+frame_stop_exit:
+leave
+enter frame_toggle
+    cmp dword ptr [rip+frame_on],0
+    je 1f
+    call frame_stop
+    jmp 2f
+1:  call frame_start
+2:  cmp dword ptr [rip+hud_visible],0
+    je 3f
+    call hud_layout
+3: leave
+enter frame_thread_main
+    lea rcx,[rip+frame_consumer]
+    mov edx,1
+    xor r8d,r8d
+    xor r9d,r9d
+    call ProcessTrace
+    mov [rip+frame_trace_result],eax
+    mov dword ptr [rip+frame_done],1
+    xor eax,eax
+leave
+# Buffer loss invalidates history and stays latched until capture restarted.
+enter frame_buffer
+    call GetTickCount64
+    mov rcx,rax
+    sub rax,[rip+frame_last_query]
+    cmp rax,1000
+    jb frame_buffer_done
+    mov [rip+frame_last_query],rcx
+    lea rax,[rip+frame_query]
+    mov ecx,32
+1:  mov qword ptr [rax],0
+    add rax,8
+    dec ecx
+    jnz 1b
+    mov dword ptr [rip+frame_query],256
+    mov dword ptr [rip+frame_query+116],120
+    mov rcx,[rip+frame_session]
+    xor edx,edx
+    lea r8,[rip+frame_query]
+    xor r9d,r9d
+    call ControlTraceA
+    test eax,eax
+    jnz frame_buffer_done
+    mov eax,[rip+frame_query+88]
+    or eax,[rip+frame_query+100]
+    jz frame_buffer_done
+    mov dword ptr [rip+frame_lost],1
+frame_buffer_done:
+    mov eax,1
+leave
+# Event: exact provider / ID / version / pointer-width / flags. No target process reads.
+enter frame_event
+    cmp dword ptr [rip+frame_on],0
+    je frame_event_exit
+    test dword ptr [rip+pause_generation],1
+    jnz frame_event_exit
+    cmp dword ptr [rip+frame_lost],0
+    jne frame_event_exit
+    cmp dword ptr [rcx+24],0xca11c036
+    jne frame_event_exit
+    cmp dword ptr [rcx+28],0x4a2d0102
+    jne frame_event_exit
+    cmp dword ptr [rcx+32],0x3cf0ada6
+    jne frame_event_exit
+    cmp dword ptr [rcx+36],0xc9d3d5fe
+    jne frame_event_exit
+    cmp word ptr [rcx+40],42
+    jne frame_event_exit
+    cmp byte ptr [rcx+42],0
+    jne frame_event_exit
+    mov eax,[rcx+12]
+    cmp eax,[rip+frame_pid]
+    jne frame_event_exit
+    test eax,eax
+    jz frame_event_exit
+    mov [rsp+96],eax
+    mov rax,[rcx+16]
+    mov [rsp+104],rax
+    mov rdx,[rcx+96]
+    test rdx,rdx
+    jz frame_event_exit
+    test word ptr [rcx+4],0x20 # 32 bit event header
+    jz frame_event_64
+    cmp word ptr [rcx+86],8
+    jb frame_event_exit
+    test dword ptr [rdx+4],1 # DXGI_PRESENT_TEST
+    jnz frame_event_exit
+    mov eax,[rdx]
+    jmp frame_event_chain
+frame_event_64:
+    test word ptr [rcx+4],0x40
+    jz frame_event_exit
+    cmp word ptr [rcx+86],12
+    jb frame_event_exit
+    test dword ptr [rdx+8],1
+    jnz frame_event_exit
+    mov rax,[rdx]
+frame_event_chain:
+    test rax,rax
+    jz frame_event_exit
+    mov [rsp+112],rax
+    lea rcx,[rip+frame_lock]
+    call AcquireSRWLockExclusive
+    mov eax,[rsp+96]
+    cmp eax,[rip+frame_pid]
+    jne frame_event_unlock
+    mov eax,[rip+pause_generation]
+    test eax,1
+    jnz frame_event_unlock
+    cmp eax,[rip+frame_generation]
+    je 1f
+    mov [rip+frame_generation],eax
+    call frame_reset
+1:  mov rcx,[rsp+112]
+    mov rdx,[rsp+104]
+    call frame_accept
+frame_event_unlock:
+    lea rcx,[rip+frame_lock]
+    call ReleaseSRWLockExclusive
+frame_event_exit:
+leave
+# Pure calculation under lock: one swapchain, reset on >2s gap, QPC intervals in us.
+# RCX chain, RDX timestamp. Ignores out-of-order events and other active chains.
+frame_accept:
+    mov r8,[rip+frame_last]
+    test r8,r8
+    jz frame_accept_reset
+    mov r9,rdx
+    sub r9,r8
+    jle frame_accept_end
+    mov rax,[rip+frame_freq]
+    add rax,rax
+    cmp r9,rax
+    ja frame_accept_reset
+    cmp rcx,[rip+frame_chain]
+    jne frame_accept_end
+    mov [rip+frame_last],rdx
+    imul rax,r9,1000000
+    xor edx,edx
+    div qword ptr [rip+frame_freq]
+    test eax,eax
+    jz frame_accept_end
+    mov ecx,[rip+frame_head]
+    lea r8,[rip+frame_samples]
+    mov [r8+rcx*4],eax
+    inc ecx
+    and ecx,511
+    mov [rip+frame_head],ecx
+    cmp dword ptr [rip+frame_count],512
+    jae frame_accept_end
+    inc dword ptr [rip+frame_count]
+    ret
+frame_accept_reset:
+    mov [rip+frame_chain],rcx
+    mov [rip+frame_last],rdx
+    mov dword ptr [rip+frame_count],0
+    mov dword ptr [rip+frame_head],0
+frame_accept_end:
+    ret
+# UI timer, never waits for event lock. Auto target foreground except ProcScope itself.
+enter frame_refresh
+    xor eax,eax
+    cmp dword ptr [rip+frame_on],0
+    je frame_refresh_done
+    cmp dword ptr [rip+frame_done],0
+    je 1f
+    mov eax,[rip+frame_trace_result]
+    mov [rip+frame_error],eax
+    call frame_stop
+    cmp dword ptr [rip+hud_visible],0
+    je frame_refresh_changed
+    call hud_layout
+    jmp frame_refresh_changed
+1:
+frame_get_target:
+    call GetForegroundWindow
+    xor edx,edx
+    test rax,rax
+    jz frame_target_ready
+    mov rcx,rax
+    mov dword ptr [rsp+96],0
+    lea rdx,[rsp+96]
+    call GetWindowThreadProcessId
+    mov edx,[rsp+96]
+frame_target_ready:
+    cmp edx,[rip+frame_self]
+    jne 1f
+    mov edx,[rip+frame_pid]
+1:  mov [rsp+96],edx
+    lea rcx,[rsp+104]
+    call QueryPerformanceCounter
+    test eax,eax
+    jz frame_refresh_no_data
+    lea rcx,[rip+frame_lock]
+    call TryAcquireSRWLockExclusive
+    test al,al
+    jz frame_refresh_unchanged
+    mov eax,[rsp+96]
+    cmp eax,[rip+frame_pid]
+    je 1f
+    mov [rip+frame_pid],eax
+    call frame_reset
+1:  mov eax,[rip+pause_generation]
+    cmp eax,[rip+frame_generation]
+    je 2f
+    mov [rip+frame_generation],eax
+    call frame_reset
+2:  mov eax,[rip+frame_count]
+    mov [rsp+100],eax
+    mov rax,[rip+frame_last]
+    mov [rsp+112],rax
+    mov eax,[rip+frame_count]
+    cmp eax,120
+    jbe 1f
+    mov eax,120
+1:  mov [rip+frame_plot_count],eax
+    mov ecx,[rip+frame_head]
+    sub ecx,eax
+    and ecx,511
+    lea rdx,[rip+frame_samples]
+    lea r8,[rip+frame_plot]
+    test eax,eax
+    jz 3f
+2:  mov r9d,[rdx+rcx*4]
+    mov [r8],r9d
+    add r8,4
+    inc ecx
+    and ecx,511
+    dec eax
+    jnz 2b
+3:
+    lea rdx,[rip+frame_samples]
+    lea r8,[rip+frame_copy]
+    mov ecx,[rsp+100]
+    test ecx,ecx
+    jz 2f
+3:  mov eax,[rdx]
+    mov [r8],eax
+    add rdx,4
+    add r8,4
+    dec ecx
+    jnz 3b
+2:  lea rcx,[rip+frame_lock]
+    call ReleaseSRWLockExclusive
+    cmp dword ptr [rip+frame_lost],0
+    jne frame_refresh_no_data
+    mov rax,[rsp+104]
+    sub rax,[rsp+112]
+    js frame_refresh_no_data
+    mov rcx,[rip+frame_freq]
+    lea rcx,[rcx+rcx*2]
+    cmp rax,rcx
+    ja frame_refresh_no_data
+    mov ecx,[rsp+100]
+    lea rdx,[rip+frame_copy]
+    call frame_stats
+    jmp frame_refresh_changed
+frame_refresh_no_data:
+    mov dword ptr [rip+frame_plot_count],0
+    mov dword ptr [rip+frame_rate],-1
+    mov dword ptr [rip+frame_ms],-1
+    mov dword ptr [rip+frame_low],-1
+frame_refresh_changed:
+    mov eax,1
+    jmp frame_refresh_done
+frame_refresh_unchanged:
+    xor eax,eax
+frame_refresh_done:
+leave
+# ECX count, RDX samples (copy). Outputs integer Hz and mean microseconds;
+# 1% low = reciprocal of mean slowest ceil(n/100) intervals, >=100 samples.
+enter frame_stats
+    mov [rsp+96],ecx
+    mov [rsp+104],rdx
+    mov dword ptr [rip+frame_rate],-1
+    mov dword ptr [rip+frame_ms],-1
+    mov dword ptr [rip+frame_low],-1
+    cmp ecx,2
+    jb frame_stats_done
+    cmp ecx,512
+    ja frame_stats_done
+    xor r8d,r8d
+    xor r9d,r9d
+1:  mov eax,[rdx+r9*4]
+    test eax,eax
+    jz frame_stats_done
+    add r8,rax
+    inc r9d
+    cmp r9d,ecx
+    jb 1b
+    mov eax,1000000
+    imul rax,rcx
+    mov rdx,r8
+    shr rdx,1
+    add rax,rdx
+    xor edx,edx
+    div r8
+    mov [rip+frame_rate],eax
+    mov rax,r8
+    xor edx,edx
+    div rcx
+    mov [rip+frame_ms],eax
+    cmp ecx,100
+    jb frame_stats_done
+    lea eax,[ecx+99]
+    xor edx,edx
+    mov r8d,100
+    div r8d
+    mov [rsp+112],eax
+    mov dword ptr [rsp+116],0
+    mov qword ptr [rsp+120],0
+frame_top_loop:
+    mov rdx,[rsp+104]
+    xor r8d,r8d
+    xor r9d,r9d
+    xor ecx,ecx
+1:  mov eax,[rdx+rcx*4]
+    cmp eax,r8d
+    jbe 2f
+    mov r8d,eax
+    mov r9d,ecx
+2:  inc ecx
+    cmp ecx,[rsp+96]
+    jb 1b
+    test r8d,r8d
+    jz frame_stats_done
+    mov dword ptr [rdx+r9*4],0
+    add [rsp+120],r8
+    inc dword ptr [rsp+116]
+    mov eax,[rsp+116]
+    cmp eax,[rsp+112]
+    jb frame_top_loop
+    mov eax,1000000
+    imul eax,[rsp+112]
+    mov rdx,[rsp+120]
+    shr rdx,1
+    add rax,rdx
+    xor edx,edx
+    div qword ptr [rsp+120]
+    mov [rip+frame_low],eax
+frame_stats_done:
+leave
+# Display string, always explicit that this is DXGI call cadence.
+enter frame_format
+    lea rax,[rip+frame_off_text]
+    cmp dword ptr [rip+frame_on],0
+    jne 1f
+    cmp dword ptr [rip+frame_error],0
+    je frame_format_done
+    lea rcx,[rip+frame_text]
+    lea rdx,[rip+frame_errorfmt]
+    mov r8d,[rip+frame_error]
+    call wsprintfA
+    jmp frame_format_buf
+1:  lea rax,[rip+frame_lost_text]
+    cmp dword ptr [rip+frame_lost],0
+    jne frame_format_done
+    lea rax,[rip+frame_wait_text]
+    cmp dword ptr [rip+frame_rate],0
+    jl frame_format_done
+    lea rcx,[rip+frame_text]
+    lea rdx,[rip+frame_fmt]
+    mov r8d,[rip+frame_rate]
+    mov r9d,[rip+frame_ms]
+    cmp dword ptr [rip+frame_low],0
+    jl 2f
+    lea rdx,[rip+frame_lowfmt]
+    mov eax,[rip+frame_low]
+    mov [rsp+32],rax
+2:  call wsprintfA
+frame_format_buf:
+    lea rax,[rip+frame_text]
+frame_format_done:
+leave
+.section .rdata,"dr"
+frame_dxgi: .long 0xca11c036,0x4a2d0102,0x3cf0ada6,0xc9d3d5fe
+frame_namefmt: .asciz "ProcScope-DXGI-%u"
+frame_off_text: .asciz "F / DXGI CAPTURE OFF"
+frame_wait_text: .asciz "DXGI / WAITING FOR PRESENT EVENTS"
+frame_lost_text: .asciz "DXGI / EVENTS LOST - RESTART CAPTURE"
+frame_errorfmt: .asciz "DXGI / ETW ERROR %u (F TO RETRY)"
+frame_fmt: .asciz "DXGI %u calls/s / %u us"
+frame_lowfmt: .asciz "DXGI %u/s / %u us / 1%%L %u"
+.data
+.p2align 3
+frame_consumer: .quad -1
+frame_rate: .long -1
+frame_ms: .long -1
+frame_low: .long -1
+.bss
+.p2align 3
+frame_lock: .zero 8
+frame_session: .zero 8
+frame_thread: .zero 8
+frame_freq: .zero 8
+frame_last: .zero 8
+frame_chain: .zero 8
+frame_props: .zero 256
+frame_query: .zero 256
+frame_last_query: .zero 8
+frame_log: .zero 456
+frame_name: .zero 64
+frame_text: .zero 128
+frame_samples: .zero 2048
+frame_copy: .zero 2048
+frame_on: .zero 4
+frame_done: .zero 4
+frame_trace_result: .zero 4
+frame_error: .zero 4
+frame_self: .zero 4
+frame_pid: .zero 4
+frame_count: .zero 4
+frame_head: .zero 4
+frame_lost: .zero 4
+frame_generation: .zero 4
+frame_plot_count: .zero 4
+frame_plot: .zero 480
+.text

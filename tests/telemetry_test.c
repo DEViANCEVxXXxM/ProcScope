@@ -79,6 +79,7 @@ void *MS CreateThread(void *a,uint64_t b,void *fn,void *arg,uint32_t flags,void 
 int MS CloseHandle(void *h){return 1;}
 int MS SetEvent(void *h){return 1;}
 uint32_t MS WaitForSingleObject(void *h,uint32_t ms){
+ if(ms==0xffffffffU)return 0;
  CHECK(!lock_held&&ms==1000);
  ++waits;
  if(waits==1){CHECK(snapshot_ready&&published_generation==0);CHECK(refresh_snapshot()==1);CHECK(refresh_snapshot()==0);pause_generation=1;}
@@ -225,8 +226,9 @@ static void test_topology(void){
 }
 static void test_new_sensors(void);
 static void test_background(void);
+static void test_frames(void);
 int main(void){
- test_topology();test_stats();test_new_sensors();test_background();
+ test_topology();test_stats();test_new_sensors();test_background();test_frames();
  init_telemetry(); CHECK(history[0][119]==-1); step();
  CHECK(values[0]==-1&&values[1]==42&&values[2]==-1&&values[4]==-1&&values[6]==80&&values[7]==-1);
  step(); CHECK(values[0]==60&&values[1]==42&&values[2]==2048&&values[3]==512&&values[4]==1024&&values[5]==256&&values[6]==80);
@@ -325,6 +327,8 @@ int MS RegGetValueA(uintptr_t key,const char *sub,const char *name,unsigned flag
 int MS RegSetKeyValueA(uintptr_t key,const char *sub,const char *name,unsigned type,void *data,unsigned size){CHECK(key==0xffffffff80000001ULL&&type==3&&size==40);if(save_fail)return 5;memcpy(stored,data,40);has_profile=1;return 0;}
 typedef int (MS *monitor_cb)(void*,void*,void*,void*);
 int MS EnumDisplayMonitors(void*d,void*r,monitor_cb cb,void*p){CHECK(!d&&!r&&!p);CHECK(cb((void*)3,NULL,NULL,NULL));return 1;}
+extern int32_t studio_map_x,studio_map_y,studio_map_w,studio_map_h,studio_dragging;
+extern void MS studio_drag(int,int);
 static void test_background(void){
  window=11;winw=1020;winh=750;tray_fail=1;init_background();CHECK(!tray_ready&&hotkeys==5&&hotkey_mask==27);toggle_background();CHECK(main_visible);cleanup_background();
  tray_fail=0;init_background();CHECK(tray_ready);toggle_background();CHECK(!main_visible);toggle_background();CHECK(main_visible);toggle_hud();CHECK(hud_visible&&hud_mock_visible&&overlay_h==278&&overlay_x==-1908&&overlay_y==12&&alpha_flags==2&&alpha_value==210);hud_draw();
@@ -332,7 +336,42 @@ static void test_background(void){
  hud_cycle_corner();CHECK(hud_corner==1&&overlay_x==-372);hud_cycle_corner();CHECK(hud_corner==2&&overlay_y==934);hud_cycle_alpha();CHECK(hud_alpha==0&&alpha_flags==1);hud_cycle_alpha();CHECK(hud_alpha==255&&alpha_flags==2);toggle_hud();CHECK(!hud_visible&&!hud_mock_visible);cleanup_background();CHECK(!hud_window&&overlay_destroyed==1&&tray_deletes==2&&unregistered==10);window=0;
  CHECK(profile_validate(profile));unsigned tmp[10];memcpy(tmp,profile,40);tmp[2]=0;CHECK(!profile_validate(tmp));tmp[2]=3;tmp[5]=201;CHECK(!profile_validate(tmp));
  window=11;CHECK(studio_click(455,374));CHECK(hud_preset==2&&hud_mask==511&&hud_scale==100);CHECK(studio_click(455,164));CHECK(hud_scale==125);CHECK(studio_click(305,442));CHECK(hud_mask==510);CHECK(studio_click(305,374));CHECK(studio_status==1&&has_profile);hud_scale=75;profile_load();CHECK(hud_scale==125&&hud_mask==510);save_fail=1;profile_save();CHECK(studio_status==2);save_fail=0;stored[5]=999;profile_load();CHECK(hud_scale==125);has_profile=0;
- CHECK(studio_click(455,374));CHECK(studio_click(305,164));CHECK(hud_mask==16383);render_studio();CHECK(studio_click(305,248));CHECK(hud_monitor_index==1);CHECK(studio_click(305,290));CHECK(hud_offset_x==24);CHECK(studio_click(455,248));CHECK(close_to_tray==1);CHECK(studio_click(969,653));CHECK(hud_corner==0&&hud_offset_x>1000&&hud_offset_y>500);render_studio();CHECK(studio_click(455,374));window=0;
+ CHECK(studio_click(455,374));CHECK(studio_click(305,164));CHECK(hud_mask==16383);render_studio();CHECK(studio_click(305,248));CHECK(hud_monitor_index==1);CHECK(studio_click(305,290));CHECK(hud_offset_x==24);CHECK(studio_click(455,248));CHECK(close_to_tray==1);render_studio();CHECK(studio_click(studio_map_x+studio_map_w-1,studio_map_y+studio_map_h-1));CHECK(hud_corner==0&&hud_offset_x>1000&&hud_offset_y>500);render_studio();CHECK(studio_click(455,374)); CHECK(studio_click(586,198));CHECK(hud_scale==200);studio_drag(458,198);CHECK(hud_scale==75);studio_dragging=0;winw=1800;winh=1000;render_studio();CHECK(studio_map_x==990&&studio_map_w>400&&studio_map_h>200);CHECK(studio_click(studio_map_x,studio_map_y));studio_drag(studio_map_x+studio_map_w-1,studio_map_y+studio_map_h-1);CHECK(hud_offset_x>1000&&hud_offset_y>500);studio_dragging=0;CHECK(studio_click(455,374));window=0;
  puts("PASS: tray fallback, hotkey registration, HUD lifecycle, four presets, negative monitor coordinates and alpha modes (mocked Win32)");
  puts("PASS: studio controls, custom metrics, profile validation, load/save failure, monitor index and offset, full preview geometry");
+}
+
+/* ETW layout mocks; no actual OS event delivery tested. */
+extern int MS frame_buffer(void*);
+extern void MS frame_start(void),frame_stop(void),frame_event(void*),frame_stats(unsigned,unsigned*),frame_accept(uint64_t,uint64_t);
+extern int MS frame_refresh(void);
+extern uint64_t frame_freq,frame_chain,frame_last;
+extern uint32_t frame_pid,frame_on,frame_count,frame_head,frame_samples[512],frame_error,frame_lost,frame_plot_count;
+extern int32_t frame_rate,frame_ms,frame_low;
+static unsigned etw_fail,etw_close,etw_stop,etw_pid=42,etw_loss;
+static uint64_t etw_qpc=1000000;
+uint32_t MS GetCurrentProcessId(void){return 123;}
+uint32_t MS GetLastError(void){return 5;}
+int MS QueryPerformanceFrequency(uint64_t*p){*p=1000000;return 1;}
+int MS QueryPerformanceCounter(uint64_t*p){*p=etw_qpc;return 1;}
+uint32_t MS GetWindowThreadProcessId(void*w,uint32_t*p){*p=etw_pid;return 1;}
+uint32_t MS StartTraceA(uint64_t*h,const char*n,unsigned*p){CHECK(!strcmp(n,"ProcScope-DXGI-123")&&p[0]==256&&p[10]==1&&p[11]==0x20000&&p[16]==0x100&&p[29]==120);if(etw_fail==1)return 5;*h=77;return 0;}
+uint64_t MS OpenTraceA(unsigned char*p){CHECK(!strcmp(*(char**)(p+8),"ProcScope-DXGI-123")&&*(unsigned*)(p+28)==0x10001100&&*(void**)(p+432)&&*(void**)(p+408));return etw_fail==2?UINT64_MAX:88;}
+uint32_t MS EnableTraceEx2(uint64_t h,unsigned*g,unsigned code,unsigned level,uint64_t any,uint64_t all,unsigned timeout,void*p){CHECK(h==77&&g[0]==0xca11c036&&code==1&&level==5&&any==2&&!all&&!timeout&&!p);return etw_fail==3?5:0;}
+uint32_t MS ProcessTrace(uint64_t*h,unsigned n,void*s,void*e){CHECK(*h==88&&n==1&&!s&&!e);return 0;}
+uint32_t MS CloseTrace(uint64_t h){CHECK(h==88);etw_close++;return 0;}
+uint32_t MS ControlTraceA(uint64_t h,const char*n,unsigned*p,unsigned code){CHECK(h==77&&!n&&(code==0||code==1));if(code)etw_stop++;else p[22]=etw_loss;return 0;}
+static void emit_frame(unsigned pid,uint64_t ts,uint64_t chain,int flags,int bits,int len,int id){unsigned char rec[112]={0},payload[24]={0};*(uint16_t*)(rec+4)=bits==32?0x20:0x40;*(unsigned*)(rec+12)=pid;*(uint64_t*)(rec+16)=ts;unsigned g[]={0xca11c036,0x4a2d0102,0x3cf0ada6,0xc9d3d5fe};memcpy(rec+24,g,16);*(uint16_t*)(rec+40)=id;*(uint16_t*)(rec+86)=len;*(void**)(rec+96)=payload;*(uint64_t*)payload=chain;*(unsigned*)(payload+bits/8)=flags;frame_event(rec);}
+static void test_frames(void){
+ pause_generation=0; for(int i=1;i<=3;i++){etw_fail=i;frame_start();CHECK(!frame_on&&frame_error==5);}CHECK(etw_stop==2&&etw_close==1);etw_fail=0;frame_start();CHECK(frame_on&&!frame_error);frame_refresh();CHECK(frame_pid==42&&frame_rate==-1);
+ emit_frame(42,1000000,1234,0,64,12,42);CHECK(frame_chain==1234&&frame_count==0);
+ emit_frame(99,1001000,1234,0,64,12,42);emit_frame(42,1002000,999,0,64,12,42);emit_frame(42,1003000,1234,1,64,12,42);emit_frame(42,1003000,1234,0,64,4,42);emit_frame(42,1003000,1234,0,64,12,43);CHECK(frame_count==0);
+ for(int i=1;i<=600;i++)emit_frame(42,1000000+i*4167ULL,1234,0,64,12,42);
+ CHECK(frame_count==512&&frame_head==88&&frame_samples[0]==4167);etw_qpc=1000000+600*4167ULL;frame_refresh();CHECK(frame_rate==240&&frame_ms==4167&&frame_low==240&&frame_plot_count==120);
+ etw_qpc+=4000000;frame_refresh();CHECK(frame_rate==-1&&!frame_plot_count);
+ etw_pid=55;frame_refresh();CHECK(frame_pid==55&&!frame_count);emit_frame(55,etw_qpc,234,0,32,8,42);emit_frame(55,etw_qpc+10000,234,0,32,8,42);CHECK(frame_count==1&&frame_samples[0]==10000);
+ pause_generation=1;emit_frame(55,etw_qpc+20000,234,0,32,8,42);CHECK(frame_count==1);pause_generation=2;emit_frame(55,etw_qpc+30000,234,0,32,8,42);CHECK(frame_count==0);
+ unsigned a[100];for(int i=0;i<100;i++)a[i]=4000;a[99]=20000;frame_stats(100,a);CHECK(frame_rate==240&&frame_ms==4160&&frame_low==50);frame_stats(1,a);CHECK(frame_rate==-1&&frame_low==-1);
+ etw_loss=1;tick+=2;frame_buffer(NULL);frame_refresh();CHECK(frame_lost&&frame_rate==-1);etw_loss=0;frame_stop();CHECK(!frame_on&&frame_rate==-1&&etw_stop==3&&etw_close==2);pause_generation=0;
+ puts("PASS: opt-in ETW session failure/cleanup, DXGI event filtering (32/64-bit), single-chain 512-ring wrap, staleness, PID switch, pause, loss, mean and 1% low (mocked)");
 }

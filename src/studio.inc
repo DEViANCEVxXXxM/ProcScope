@@ -97,7 +97,10 @@ hud_dimensions:
     shr ecx,1
     imul ecx,48
     add ecx,38
-    mov [rip+hud_logical_h],ecx
+    cmp dword ptr [rip+frame_on],0
+    je 3f
+    add ecx,64
+3:  mov [rip+hud_logical_h],ecx
     ret
 # Single source of truth for HUD and preview. ECX/EDX logical origin.
 enter render_hud_card
@@ -241,6 +244,90 @@ hud_cell_next:
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],14
     jb hud_cell_loop
+    cmp dword ptr [rip+frame_on],0
+    je 1f
+    F small
+    call frame_format
+    mov r8,rax
+    mov ecx,[rip+hud_origin_x]
+    add ecx,10
+    mov edx,[rip+hud_origin_y]
+    add edx,[rip+hud_logical_h]
+    sub edx,61
+    mov r9d,LIME
+    call draw_text
+    call frame_draw_spark
+1: leave
+# HUD timing sparkline: latest 120 observed intervals, 0..33.3ms clipped.
+enter frame_draw_spark
+    mov eax,[rip+hud_origin_x]
+    add eax,10
+    mov [rsp+96],eax
+    mov eax,[rip+hud_origin_y]
+    add eax,[rip+hud_logical_h]
+    sub eax,40
+    mov [rsp+100],eax
+    R [rsp+96],[rsp+100],340,22,SURFACE
+    cmp dword ptr [rip+frame_rate],0
+    jl frame_spark_done
+    cmp dword ptr [rip+frame_plot_count],2
+    jb frame_spark_done
+    mov rcx,[rip+drawdc]
+    call SaveDC
+    test eax,eax
+    jz frame_spark_done
+    mov [rsp+104],eax
+    mov ecx,19
+    call GetStockObject
+    mov rdx,rax
+    mov rcx,[rip+drawdc]
+    call SelectObject
+    mov rcx,[rip+drawdc]
+    mov edx,LIME
+    call SetDCPenColor
+    mov dword ptr [rsp+108],0
+frame_spark_loop:
+    mov ecx,[rsp+108]
+    lea rdx,[rip+frame_plot]
+    mov eax,[rdx+rcx*4]
+    mov edx,33333
+    cmp eax,edx
+    cmova eax,edx
+    imul eax,20
+    xor edx,edx
+    mov ecx,33333
+    div ecx
+    mov r8d,[rsp+100]
+    add r8d,20
+    sub r8d,eax
+    mov eax,[rsp+108]
+    add eax,120
+    sub eax,[rip+frame_plot_count]
+    imul eax,339
+    xor edx,edx
+    mov ecx,119
+    div ecx
+    mov edx,[rsp+96]
+    add edx,eax
+    mov rcx,[rip+drawdc]
+    cmp dword ptr [rsp+108],0
+    jne 1f
+    xor r9d,r9d
+    call MoveToEx
+    jmp 2f
+1:  call LineTo
+2:  inc dword ptr [rsp+108]
+    mov eax,[rsp+108]
+    cmp eax,[rip+frame_plot_count]
+    jb frame_spark_loop
+    mov rcx,[rip+drawdc]
+    mov edx,[rsp+104]
+    call RestoreDC
+frame_spark_done:
+    mov ecx,[rsp+96]
+    mov edx,[rsp+100]
+    add edx,23
+    T ecx,edx,frame_spark_label,MUTED
 leave
 # CPU/GPU mini-spark, last 60 ring samples on a fixed 0..100 scale.
 # ECX x, EDX y, R8D metric (0 CPU, 1 GPU), R9D color.
@@ -331,6 +418,14 @@ enter render_studio
     F small
     T 300,140,studio_controls,MUTED
     T 610,140,studio_preview,MUTED
+    cmp dword ptr [rip+frame_on],0
+    je 9f
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+studio_pidfmt]
+    mov r8d,[rip+frame_pid]
+    call wsprintfA
+    T 850,140,valbuf,LIME
+9:
     mov dword ptr [rsp+96],0
 studio_button_loop:
     mov eax,[rsp+96]
@@ -397,6 +492,21 @@ studio_button_hud_status:
     lea r8,[rip+studio_on]
     jmp studio_button_text
 studio_button_num:
+    cmp eax,3
+    jne 9f
+    mov eax,r8d
+    imul eax,100
+    add eax,127
+    xor edx,edx
+    mov ecx,255
+    div ecx
+    mov r8d,eax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+studio_percentfmt]
+    call wsprintfA
+    lea r8,[rip+valbuf]
+    jmp studio_button_text
+9:
     lea rcx,[rip+valbuf]
     lea rdx,[rip+num_fmt]
     # Display signed offsets via absolute magnitude and separate sign.
@@ -416,6 +526,36 @@ studio_button_text:
     mov r9d,LIME
     call draw_text
 studio_button_next:
+    cmp dword ptr [rsp+96],1
+    je studio_bar_scale
+    cmp dword ptr [rsp+96],3
+    jne studio_bar_done
+    mov eax,[rip+hud_alpha]
+    imul eax,128
+    xor edx,edx
+    mov ecx,255
+    div ecx
+    jmp studio_bar_draw
+studio_bar_scale:
+    mov eax,[rip+hud_scale]
+    sub eax,75
+    imul eax,128
+    xor edx,edx
+    mov ecx,125
+    div ecx
+studio_bar_draw:
+    mov [rsp+112],eax
+    mov ecx,[rsp+100]
+    add ecx,8
+    mov edx,[rsp+104]
+    add edx,34
+    R ecx,edx,128,3,GRID
+    mov ecx,[rsp+100]
+    add ecx,8
+    mov edx,[rsp+104]
+    add edx,34
+    R ecx,edx,[rsp+112],3,LIME
+studio_bar_done:
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],12
     jb studio_button_loop
@@ -460,14 +600,36 @@ studio_metric_loop:
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],14
     jb studio_metric_loop
-    mov ecx,610
+    cmp dword ptr [rip+hud_visible],0
+    jne 9f
+    call hud_monitor
+9:  mov ecx,610
     mov edx,164
     call render_hud_card
     F small
-    T 610,542,studio_map_hint,MUTED
+    call studio_map_geometry
+    mov ecx,[rip+studio_map_x]
+    mov edx,[rip+studio_map_y]
+    sub edx,18
+    T ecx,edx,studio_map_hint,MUTED
     call render_position_map
-    T 610,663,studio_note2,MUTED
-    T 610,681,studio_note3,MUTED
+    cmp dword ptr [rip+winw],1420
+    jb 8f
+    mov ecx,[rip+studio_map_x]
+    mov edx,[rip+studio_map_y]
+    add edx,[rip+studio_map_h]
+    add edx,6
+    T ecx,edx,studio_note2,MUTED
+8:
+    R 300,681,294,28,SURFACE
+    F small
+    call frame_format
+    mov r8,rax
+    mov ecx,307
+    mov edx,686
+    mov r9d,LIME
+    mov qword ptr [rsp+32],33
+    call text_clipped
     mov eax,[rip+studio_status]
     lea r8,[rip+studio_unsaved]
     cmp eax,1
@@ -483,53 +645,40 @@ studio_metric_loop:
 leave
 # Click actions match the drawn control rectangles. X/Y offsets cycle in 24px steps.
 enter studio_click
-    cmp ecx,610
-    jb studio_controls_click
-    cmp ecx,970
-    jae studio_no
-    cmp edx,558
-    jb studio_no
-    cmp edx,654
-    jae studio_no
-    sub ecx,610
-    sub edx,558
+    mov [rip+studio_input_x],ecx
+    mov dword ptr [rip+studio_dragging],0
     mov [rsp+96],ecx
     mov [rsp+100],edx
-    # Refresh monitor only if HUD not active: keep current target while shown.
-    cmp dword ptr [rip+hud_visible],0
-    jne 1f
-    call hud_monitor
-1:  call hud_bounds
-    mov eax,[rip+hud_right]
-    sub eax,[rip+hud_left]
-    sub eax,[rip+hud_pixel_w]
-    imul eax,[rsp+96]
-    cdq
-    mov ecx,359
-    idiv ecx
-    sub eax,12
-    mov [rip+hud_offset_x],eax
-    mov eax,[rip+hud_bottom]
-    sub eax,[rip+hud_top]
-    sub eax,[rip+hud_pixel_h]
-    imul eax,[rsp+100]
-    cdq
-    mov ecx,95
-    idiv ecx
-    sub eax,12
-    mov [rip+hud_offset_y],eax
-    # Bound persisted offsets even on unusually large monitor desktops.
-    mov eax,4096
-    cmp [rip+hud_offset_x],eax
-    cmovle eax,[rip+hud_offset_x]
-    mov [rip+hud_offset_x],eax
-    mov eax,4096
-    cmp [rip+hud_offset_y],eax
-    cmovle eax,[rip+hud_offset_y]
-    mov [rip+hud_offset_y],eax
-    mov dword ptr [rip+hud_corner],0
+    cmp ecx,610
+    jb studio_controls_click
+    call studio_map_geometry
+    mov ecx,[rsp+96]
+    mov edx,[rsp+100]
+    sub ecx,[rip+studio_map_x]
+    js studio_no
+    cmp ecx,[rip+studio_map_w]
+    jae studio_no
+    sub edx,[rip+studio_map_y]
+    js studio_no
+    cmp edx,[rip+studio_map_h]
+    jae studio_no
+    mov dword ptr [rip+studio_dragging],1
+    mov ecx,[rsp+96]
+    mov edx,[rsp+100]
+    call studio_place
     jmp studio_changed
 studio_controls_click:
+    cmp ecx,300
+    jb studio_no
+    cmp ecx,594
+    jae studio_no
+    cmp edx,681
+    jb 9f
+    cmp edx,709
+    jae studio_no
+    call frame_toggle
+    jmp studio_yes
+9:
     cmp ecx,300
     jb studio_no
     cmp ecx,594
@@ -580,7 +729,15 @@ studio_preset_action:
     call hud_cycle_preset
     jmp studio_changed
 studio_scale_action:
-    add dword ptr [rip+hud_scale],25
+    mov eax,[rsp+96]
+    cmp eax,192
+    jb 1f
+    mov ecx,[rip+studio_input_x]
+    mov edx,eax
+    mov dword ptr [rip+studio_dragging],2
+    call studio_drag_value
+    jmp studio_changed
+1:     add dword ptr [rip+hud_scale],25
     cmp dword ptr [rip+hud_scale],200
     jbe studio_changed
     mov dword ptr [rip+hud_scale],75
@@ -589,7 +746,15 @@ studio_corner_action:
     call hud_cycle_corner
     jmp studio_changed
 studio_alpha_action:
-    call hud_cycle_alpha
+    mov eax,[rsp+96]
+    cmp eax,234
+    jb 1f
+    mov ecx,[rip+studio_input_x]
+    mov edx,eax
+    mov dword ptr [rip+studio_dragging],3
+    call studio_drag_value
+    jmp studio_changed
+1:     call hud_cycle_alpha
     jmp studio_changed
 studio_monitor_action:
     call hud_monitor
@@ -647,12 +812,135 @@ studio_no:
     xor eax,eax
 studio_done:
 leave
-# Normalized placement map, 360x96. Shows the clipped window position.
-enter render_position_map
+# Aspect-correct monitor canvas. At wide sizes, use independent right column.
+enter studio_map_geometry
     call hud_bounds
-    R 610,558,360,96,SURFACE
-    R 610,558,360,1,GRID
-    R 610,653,360,1,GRID
+    mov dword ptr [rip+studio_map_x],610
+    mov dword ptr [rip+studio_map_y],620
+    cmp dword ptr [rip+winw],1420
+    jb 1f
+    mov dword ptr [rip+studio_map_x],990
+    mov dword ptr [rip+studio_map_y],164
+1:  mov eax,[rip+winw]
+    sub eax,[rip+studio_map_x]
+    sub eax,20
+    mov [rip+studio_map_w],eax
+    mov eax,[rip+winh]
+    sub eax,[rip+studio_map_y]
+    sub eax,48
+    mov [rip+studio_map_h],eax
+    mov ecx,[rip+hud_right]
+    sub ecx,[rip+hud_left]
+    mov r8d,[rip+hud_bottom]
+    sub r8d,[rip+hud_top]
+    test ecx,ecx
+    jle 2f
+    test r8d,r8d
+    jle 2f
+    mov eax,[rip+studio_map_w]
+    imul eax,r8d
+    cdq
+    idiv ecx
+    cmp eax,[rip+studio_map_h]
+    ja 3f
+    mov [rip+studio_map_h],eax
+    jmp 2f
+3:  mov eax,[rip+studio_map_h]
+    imul eax,ecx
+    cdq
+    idiv r8d
+    mov [rip+studio_map_w],eax
+2:  cmp dword ptr [rip+studio_map_w],2
+    jge 4f
+    mov dword ptr [rip+studio_map_w],2
+4:  cmp dword ptr [rip+studio_map_h],2
+    jge 5f
+    mov dword ptr [rip+studio_map_h],2
+5: leave
+enter studio_place
+    sub ecx,[rip+studio_map_x]
+    xor eax,eax
+    test ecx,ecx
+    cmovs ecx,eax
+    mov eax,[rip+studio_map_w]
+    dec eax
+    cmp ecx,eax
+    cmovg ecx,eax
+    mov [rsp+96],ecx
+    sub edx,[rip+studio_map_y]
+    xor eax,eax
+    test edx,edx
+    cmovs edx,eax
+    mov eax,[rip+studio_map_h]
+    dec eax
+    cmp edx,eax
+    cmovg edx,eax
+    mov [rsp+100],edx
+    mov eax,[rip+hud_right]
+    sub eax,[rip+hud_left]
+    sub eax,[rip+hud_pixel_w]
+    imul eax,[rsp+96]
+    cdq
+    mov ecx,[rip+studio_map_w]
+    dec ecx
+    idiv ecx
+    sub eax,12
+    cmp eax,4096
+    jle 1f
+    mov eax,4096
+1:  mov [rip+hud_offset_x],eax
+    mov eax,[rip+hud_bottom]
+    sub eax,[rip+hud_top]
+    sub eax,[rip+hud_pixel_h]
+    imul eax,[rsp+100]
+    cdq
+    mov ecx,[rip+studio_map_h]
+    dec ecx
+    idiv ecx
+    sub eax,12
+    cmp eax,4096
+    jle 2f
+    mov eax,4096
+2:  mov [rip+hud_offset_y],eax
+    mov dword ptr [rip+hud_corner],0
+leave
+enter studio_drag_value
+    sub ecx,458
+    xor eax,eax
+    test ecx,ecx
+    cmovs ecx,eax
+    mov eax,128
+    cmp ecx,eax
+    cmovg ecx,eax
+    cmp dword ptr [rip+studio_dragging],2
+    jne 1f
+    imul eax,ecx,125
+    add eax,64
+    shr eax,7
+    add eax,75
+    mov [rip+hud_scale],eax
+    jmp 2f
+1:  imul eax,ecx,255
+    add eax,64
+    shr eax,7
+    mov [rip+hud_alpha],eax
+2: leave
+enter studio_drag
+    cmp dword ptr [rip+studio_dragging],0
+    je 3f
+    cmp dword ptr [rip+studio_dragging],1
+    jne 1f
+    call studio_place
+    jmp 2f
+1:  call studio_drag_value
+2:  mov dword ptr [rip+studio_status],0
+    cmp dword ptr [rip+hud_visible],0
+    je 3f
+    call hud_layout
+3: leave
+enter render_position_map
+    R [rip+studio_map_x],[rip+studio_map_y],[rip+studio_map_w],[rip+studio_map_h],SURFACE
+    R [rip+studio_map_x],[rip+studio_map_y],[rip+studio_map_w],1,GRID
     mov eax,[rip+hud_right]
     sub eax,[rip+hud_left]
     test eax,eax
@@ -665,25 +953,25 @@ enter render_position_map
     mov [rsp+100],eax
     mov eax,[rip+hud_pos_x]
     sub eax,[rip+hud_left]
-    imul eax,360
+    imul eax,[rip+studio_map_w]
     xor edx,edx
     div dword ptr [rsp+96]
-    add eax,610
+    add eax,[rip+studio_map_x]
     mov [rsp+104],eax
     mov eax,[rip+hud_pos_y]
     sub eax,[rip+hud_top]
-    imul eax,96
+    imul eax,[rip+studio_map_h]
     xor edx,edx
     div dword ptr [rsp+100]
-    add eax,558
+    add eax,[rip+studio_map_y]
     mov [rsp+108],eax
     mov eax,[rip+hud_pixel_w]
-    imul eax,360
+    imul eax,[rip+studio_map_w]
     xor edx,edx
     div dword ptr [rsp+96]
     mov [rsp+112],eax
     mov eax,[rip+hud_pixel_h]
-    imul eax,96
+    imul eax,[rip+studio_map_h]
     xor edx,edx
     div dword ptr [rsp+100]
     mov [rsp+116],eax
@@ -695,20 +983,23 @@ position_done:
 leave
 .section .rdata,"dr"
 nav_studio: .asciz "07 / OVERLAY STUDIO"
+frame_spark_label: .asciz "PRESENT INTERVALS / 0-33ms CLIP"
 studio_title: .asciz "07 / OVERLAY STUDIO"
-studio_controls: .asciz "PROFILE / CLICK TO CYCLE"
-studio_preview: .asciz "LIVE PREVIEW / 100% LOGICAL SIZE"
-studio_metric_hint: .asciz "METRICS / CLICK TO TOGGLE"
+studio_controls: .asciz "01 / APPEARANCE & PROFILE"
+studio_preview: .asciz "03 / LIVE PREVIEW / 100%"
+studio_metric_hint: .asciz "02 / METRICS / CLICK TO TOGGLE"
 studio_brand: .asciz "PROC//SCOPE"
 studio_live: .asciz "LIVE"
 studio_paused: .asciz "PAUSED"
-studio_map_hint: .asciz "POSITION / CLICK MAP TO PLACE"
+studio_map_hint: .asciz "04 / POSITION / CLICK MAP TO PLACE"
 studio_note2: .asciz "Monitor 0 = foreground; 1..16 = display."
 studio_note3: .asciz "Opacity 0 = color key; else whole HUD."
 studio_note4: .asciz "No FPS yet / windowed or borderless."
 studio_unsaved: .asciz "SESSION PROFILE / SAVE TO KEEP"
 studio_saved: .asciz "PROFILE SAVED / HKCU"
 studio_save_fail: .asciz "SAVE FAILED / SESSION ONLY"
+studio_pidfmt: .asciz "PID %u"
+studio_percentfmt: .asciz "%u%%"
 studio_negative: .asciz "-%u"
 studio_minimal: .asciz "MINIMAL"
 studio_compact: .asciz "COMPACT"
@@ -734,8 +1025,8 @@ studio_l0: .asciz "CPU LOAD"
 studio_l1: .asciz "GPU LOAD"
 studio_l2: .asciz "RAM"
 studio_l3: .asciz "VRAM USED"
-studio_l4: .asciz "GPU TEMP #0"
-studio_l5: .asciz "GPU POWER #0"
+studio_l4: .asciz "GPU TEMP / NVML 0"
+studio_l5: .asciz "GPU W / NVML 0"
 studio_l6: .asciz "CORE MHz #0"
 studio_l7: .asciz "MEM MHz #0"
 studio_l8: .asciz "FAN #0"
@@ -747,7 +1038,7 @@ studio_l13: .asciz "SELF WS"
 studio_a0: .asciz "PRESET"
 studio_a1: .asciz "SCALE %"
 studio_a2: .asciz "CORNER"
-studio_a3: .asciz "ALPHA / 255"
+studio_a3: .asciz "OPACITY %"
 studio_a4: .asciz "MONITOR"
 studio_a5: .asciz "CLOSE TO TRAY"
 studio_a6: .asciz "X OFFSET px"
@@ -788,6 +1079,12 @@ profile_input: .zero 40
 monitor_handles: .zero 128
 monitor_count: .zero 4
 studio_status: .zero 4
+studio_input_x: .zero 4
+studio_dragging: .zero 4
+studio_map_x: .zero 4
+studio_map_y: .zero 4
+studio_map_w: .zero 4
+studio_map_h: .zero 4
 hud_origin_x: .zero 4
 hud_origin_y: .zero 4
 hud_pos_x: .zero 4

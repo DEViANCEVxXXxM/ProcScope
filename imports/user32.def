@@ -41,3 +41,6 @@ EXPORTS
     GetCursorPos
     PostMessageA
     EnumDisplayMonitors
+    GetWindowThreadProcessId
+    SetCapture
+    ReleaseCapture

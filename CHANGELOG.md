@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 — Frame Analyzer Preview
+
+- Opt-in DXGI ETW PresentStart observation for foreground PID and one swapchain. 512-interval history, mean cadence/interval and 1% low; latest 120 interval sparkline. Not Displayed FPS.
+- Bounded parsing, permission errors, stale data, pause/reset and reported event loss handling. Separate consumer thread; no injection.
+- Studio scale and opacity sliders, percentage display, aspect-correct monitor canvas and mouse drag positioning. Wide canvas uses a second column; compact windows stack it below the preview.
+- Frame statistics refresh independently of hardware metrics; non-Studio Dashboard pages retain cached frame rendering. Original v0.7 icon retained.
+- Mock ETW and new Studio regression tests pass. Real Windows ETW capture, compositor and performance not validated.
+
 ## 0.7.0 — Overlay Studio
 
 - Shared instrument-tile HUD and live Studio preview; custom metric mask, four presets, proportional bars and CPU/GPU mini-sparklines.

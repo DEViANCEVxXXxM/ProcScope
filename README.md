@@ -4,7 +4,7 @@
 
 ProcScope is a compact cyberbrutalist Windows hardware monitor. It collects local system metrics and maintains independent device histories in a single executable. The production application is Intel-syntax assembly with direct system DLL imports; there is no CRT, .NET, bundled third-party runtime, driver or network service.
 
-## v0.7.0 — Overlay Studio
+## v0.8.0 — Frame Analyzer Preview
 
 One persistent hardware sidebar connects Overview, processor, memory and individual physical disk, network and GPU pages. No legacy overview/explorer toggle remains. Click a card to open the corresponding detail page. The GPU overview combines utilization and dedicated memory in one module with independent scales. A battery page is present only when a valid charge sample is available; AC status remains in the sidebar.
 
@@ -33,16 +33,17 @@ The hardware HUD is a separate click-through, non-activating, layered topmost wi
 
 ### Overlay Studio
 
-Press **H** or select **07 / OVERLAY STUDIO** in the device index. The left panel has clickable controls for presets, HUD scale (75–200% in 25% steps), corner, alpha, monitor, close-to-tray, offsets, HUD toggle, hide, save and reset. Choose from 14 measured metrics; at least one must remain enabled. Changing preset restores its default metric selection. The preview uses the same renderer as the HUD at 100% logical size; it is not a live compositing preview of transparency. Click the monitor map to position the HUD, or adjust X/Y in 24-pixel increments. Monitor 0 selects the foreground monitor on activation; 1–16 select the current enumeration order. The index is not a stable monitor identifier. Position is clamped to the display rectangle; large offsets are bounded to +/-4096 pixels. Scale controls font and geometry together, not independent font size or automatic DPI scaling. Alpha 0 uses background color-key; other modes set uniform opacity for the entire HUD, including text.
+Press **H** or select **07 / OVERLAY STUDIO** in the device index. The left panel has clickable controls for presets, HUD scale (75–200%, click/drag the lower slider), corner, opacity percent (click/drag the lower slider), monitor, close-to-tray, offsets, HUD toggle, hide, save and reset. Choose from 14 measured metrics; at least one must remain enabled. Changing preset restores its default metric selection. The preview uses the same renderer as the HUD at 100% logical size; it is not a live compositing preview of transparency. Click or drag on the aspect-correct monitor map to position the HUD, or adjust X/Y in 24-pixel increments. Monitor 0 selects the foreground monitor on activation; 1–16 select the current enumeration order. The index is not a stable monitor identifier. Position is clamped to the display rectangle; large offsets are bounded to +/-4096 pixels. Scale controls font and geometry together, not independent font size or automatic DPI scaling. Alpha 0 uses background color-key; other modes set uniform opacity for the entire HUD, including text.
 
 **Save profile** writes one validated 40-byte binary value at `HKCU\Software\ProcScope\OverlayProfileV1`; changes apply in the current session even if saving fails. Reset restores in-memory defaults; save to persist those defaults. The HUD is always off at launch. There is no automatic Windows startup registration. Close-to-tray is opt-in; choose Exit ProcScope from the tray menu to terminate. No network requests are performed by ProcScope. A native icon resource is bundled; optionally regenerate it with `python3 resources/make_icon.py` (not required to build).
 
-Borderless/windowed game compatibility, real click-through behavior, DWM latency and performance impact require Windows testing. Exclusive fullscreen and anti-cheat compatibility are **not guaranteed**. No game hooks, DLL injection, game memory access, driver or FPS estimates are implemented.
+Borderless/windowed game compatibility, real click-through behavior, DWM latency and performance impact require Windows testing. Exclusive fullscreen and anti-cheat compatibility are **not guaranteed**. No game hooks, DLL injection, game memory access or driver are implemented. Frame capture is an opt-in experimental DXGI call-cadence observer, not a verified displayed-FPS counter.
 
 | Input | Action |
 | --- | --- |
 | S | Sensors page |
 | H | Overlay Studio |
+| F | Start/stop experimental DXGI capture (dashboard focus) |
 | D | Toggle disk temperature polling (session only) |
 | O | Toggle hardware HUD when dashboard has focus |
 | Ctrl+Shift+O | Global HUD toggle |
@@ -50,6 +51,16 @@ Borderless/windowed game compatibility, real click-through behavior, DWM latency
 | Ctrl+Shift+P | Cycle HUD preset |
 | Ctrl+Shift+K | Cycle corner |
 | Ctrl+Shift+A | Cycle opacity (including no background) |
+
+## Experimental frame capture
+
+Press **F**, or click the DXGI capture status button at the bottom of Overlay Studio. Capture is **off by default**, not persisted, and does not start automatically with the HUD. Open a DXGI game (windowed or borderless) and focus it. The selected foreground PID is shown in Studio; ProcScope retains the last external PID when it has focus. The HUD appends the call cadence, mean interval in microseconds, 1% low (when at least 100 intervals exist), and a plot of the latest 120 intervals clipped to 33.3 ms. It is appended to all four HUD presets while capture is on. The UI reads results at the existing 250 ms timer; the provider delivers events in batches, potentially with additional delay.
+
+The new native ETW session is named `ProcScope-DXGI-<PID>`, uses QPC timestamps and the Microsoft-Windows-DXGI Events keyword, and accepts only version-0 PresentStart (ID 42), excluding DXGI_PRESENT_TEST. The callback filters PID and locks to the first observed swapchain until a gap over 2 seconds or target change. It accepts 32/64-bit event pointer payloads and retains 512 positive intervals. This is **Present call cadence**, not the number of successful, displayed, generated or dropped frames. Other swapchains are ignored. Vulkan/OpenGL/D3D9 and other event versions are not supported by this observer. The target heuristic can select a browser or another non-game DXGI process. No process memory is read. Pause freezes the view and resets the interval baseline on resume. Session loss reported by ETW invalidates the measurement until capture is restarted. Missing/stale data is N/A/waiting, not zero FPS. The session is closed on explicit stop or normal exit; abrupt termination can leave the ETW session alive.
+
+The rate is round(1,000,000 × n / sum(interval_us)); the reported 1% low is round(1,000,000 / mean(slowest ceil(n/100) intervals)). It is computed over the last up-to-512 intervals, not a fixed duration. No 0.1% low or verified Displayed FPS is claimed. ETW access can be denied for a standard user (error 5); the hardware monitor still works. Do not bypass access control. The user can choose to run an elevated instance for a test if appropriate. No logs are written by ProcScope; the real-time session can observe other processes' DXGI events, but only the selected PID's timing data is retained.
+
+References: [ETW consumer](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/ns-evntrace-event_trace_logfilea), [ETW properties and loss counters](https://learn.microsoft.com/en-us/windows/win32/api/evntrace/ns-evntrace-event_trace_properties), [DXGI provider manifest (Windows 10 17134, version-dependent)](https://github.com/repnz/etw-providers-docs/blob/master/Manifests-Win10-17134/Microsoft-Windows-DXGI.xml).
 
 ## Run / build
 
@@ -82,7 +93,7 @@ python3 tests/run_linux.py
 python3 tests/verify_pe.py ProcScope.exe
 ```
 
-The C code in `tests/` is a test harness only. CI cross-builds and executes the actual assembly procedures with Microsoft ABI mocks. It does not execute the Windows GUI. v0.7.0 was cross-built and tested in this way; live Windows rendering, DPI and counter accuracy remain unverified for this release. See [Windows checklist](docs/WINDOWS-TEST.md).
+The C code in `tests/` is a test harness only. CI cross-builds and executes the actual assembly procedures with Microsoft ABI mocks. It does not execute the Windows GUI. v0.8.0 was cross-built and tested in this way; live Windows rendering, DPI and counter accuracy remain unverified for this release. See [Windows checklist](docs/WINDOWS-TEST.md).
 
 ## Source
 
@@ -90,6 +101,7 @@ The C code in `tests/` is a test harness only. CI cross-builds and executes the 
 - `src/sensors.inc`: optional read-only NVML and storage temperature provider
 - `src/sensor_ui.inc`: sensor page in the unified navigation
 - `src/background.inc`: tray lifecycle, global shortcuts and independent layered HUD
+- `src/frames.inc`: optional DXGI ETW session, per-target call cadence, bounded frame interval history and statistics
 - `src/studio.inc`: shared HUD renderer, profile settings, monitor placement and preview
 - `resources/`: native icon and reproducible resource generator
 - `src/telemetry.inc`, `src/registry.inc`, `src/hardware.inc`, `src/worker.inc`: provider and snapshot engine
