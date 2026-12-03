@@ -1,0 +1,9 @@
+* text=auto
+*.s text eol=lf
+*.inc text eol=lf
+*.def text eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.ps1 text eol=crlf
+*.svg text eol=lf

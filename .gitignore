@@ -1,0 +1,12 @@
+/build/
+/dist/
+/ProcScope.exe
+*.obj
+*.lib
+*.pdb
+*.ilk
+*.pyc
+__pycache__/
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,36 @@
+name: Build and test
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cross-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+      - name: Build Windows x64 executable
+        run: sh build.sh
+      - name: Test telemetry and PE structure
+        run: |
+          python3 tests/run_linux.py
+          python3 tests/verify_pe.py ProcScope.exe
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp ProcScope.exe LICENSE dist/
+          cd dist
+          sha256sum ProcScope.exe > SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProcScope-windows-x64
+          path: dist/
+          if-no-files-found: error
