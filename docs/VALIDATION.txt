@@ -3,6 +3,7 @@ PASS: graph statistics, missing values, wide sum, ring inspector wrap
 PASS: optional NVML load/init/partial failure/shutdown; bounded disk temperature descriptor parser
 PASS: tray fallback, hotkey registration, HUD lifecycle, four presets, negative monitor coordinates and alpha modes (mocked Win32)
 PASS: studio controls, custom metrics, profile validation, load/save failure, monitor index and offset, full preview geometry
+PASS: dual-provider failure isolation, modern DxgKrnl descriptor/PID/thread filtering, 240 events/s, source isolation, AUTO fallback and forced kernel (mocked)
 PASS: opt-in ETW session failure/cleanup, DXGI event filtering (32/64-bit), single-chain 512-ring wrap, staleness, PID switch, pause, loss, mean and 1% low (mocked)
 PASS: ABI offsets, CPU deltas, RAM, PDH rates, network rates/reset, battery, GPU grouping and status, VRAM, core filtering, memory amounts, overflow, failure/recovery, ring wrap
 PASS: unified shell, CPU matrix click, device navigation, minimum geometry, area polygons (GDI mocked)
@@ -14,6 +15,6 @@ PASS: opt-in disk sensor sampling, cached sample and disable
 PASS: DXGI software flag propagated and excluded from aggregates
 PASS: stable device registry, per-device rates, adapter grouping, independent histories, missing gaps, capacity bounds
 PASS: worker control flow, publication, pause/resume gap, snapshot generation, non-blocking UI refresh (mocked wait/lock)
-PASS: PE32+ AMD64 GUI, ASLR/NX, no CLR, expected imports; 66048 bytes
-PASS: original v0.7 icon/resource byte-identical
-NOT RUN: real Windows ETW ABI/runtime, game capture/accuracy, UI/drag, performance at 240 Hz, remote CI
+PASS: PE32+ AMD64 GUI, ASLR/NX, no CLR, expected imports; 67584 bytes
+
+NOT RUN: live Windows ETW, Vulkan/OpenGL/D3D9/DXVK delivery, displayed-frame accuracy, overhead and anti-cheat compatibility.

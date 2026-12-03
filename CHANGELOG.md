@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0 — Multi-source Frame Analyzer Preview
+
+- Add independent modern DxgKrnl Present_Info provider alongside DXGI. Kernel completion cadence is a candidate signal for Vulkan/OpenGL/D3D9/DXVK, not validated FPS.
+- AUTO policy prefers DXGI; G toggles KERNEL ONLY. Source switches clear interval history. Kernel stream uses one PID/thread; no cross-source mixing.
+- Provider-specific errors, selected-PID event counters, clearer ETW access-denied and loss states. Include LogBuffersLost in loss detection.
+- Preserve the v0.7 icon and existing hardware/HUD/profile functionality. Cross-build and ABI mock tests pass; real Windows Vulkan/DirectX capture and performance remain untested.
+
 ## 0.8.0 — Frame Analyzer Preview
 
 - Opt-in DXGI ETW PresentStart observation for foreground PID and one swapchain. 512-interval history, mean cadence/interval and 1% low; latest 120 interval sparkline. Not Displayed FPS.

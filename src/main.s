@@ -361,6 +361,8 @@ mouse_logical:
     mov edx,eax
     ret
 wm_key:
+    cmp qword ptr [rsp+112],'G'
+    je local_frame_mode
     cmp qword ptr [rsp+112],'F'
     je local_frames
     cmp qword ptr [rsp+112],'D'
@@ -374,6 +376,11 @@ wm_key:
     test eax,eax
     jnz key_redraw
     jmp wp_zero
+local_frame_mode:
+    bt qword ptr [rsp+120],30
+    jc wp_zero
+    call frame_cycle_mode
+    jmp key_redraw
 local_frames:
     bt qword ptr [rsp+120],30
     jc wp_zero

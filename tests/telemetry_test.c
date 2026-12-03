@@ -348,6 +348,9 @@ extern int MS frame_refresh(void);
 extern uint64_t frame_freq,frame_chain,frame_last;
 extern uint32_t frame_pid,frame_on,frame_count,frame_head,frame_samples[512],frame_error,frame_lost,frame_plot_count;
 extern int32_t frame_rate,frame_ms,frame_low;
+extern unsigned frame_source,frame_source_ui,frame_mode,frame_kernel_seen,frame_dxgi_seen,frame_kernel_error,frame_dxgi_error;
+extern void MS frame_cycle_mode(void);
+extern const char* MS frame_format(void);
 static unsigned etw_fail,etw_close,etw_stop,etw_pid=42,etw_loss;
 static uint64_t etw_qpc=1000000;
 uint32_t MS GetCurrentProcessId(void){return 123;}
@@ -355,13 +358,14 @@ uint32_t MS GetLastError(void){return 5;}
 int MS QueryPerformanceFrequency(uint64_t*p){*p=1000000;return 1;}
 int MS QueryPerformanceCounter(uint64_t*p){*p=etw_qpc;return 1;}
 uint32_t MS GetWindowThreadProcessId(void*w,uint32_t*p){*p=etw_pid;return 1;}
-uint32_t MS StartTraceA(uint64_t*h,const char*n,unsigned*p){CHECK(!strcmp(n,"ProcScope-DXGI-123")&&p[0]==256&&p[10]==1&&p[11]==0x20000&&p[16]==0x100&&p[29]==120);if(etw_fail==1)return 5;*h=77;return 0;}
-uint64_t MS OpenTraceA(unsigned char*p){CHECK(!strcmp(*(char**)(p+8),"ProcScope-DXGI-123")&&*(unsigned*)(p+28)==0x10001100&&*(void**)(p+432)&&*(void**)(p+408));return etw_fail==2?UINT64_MAX:88;}
-uint32_t MS EnableTraceEx2(uint64_t h,unsigned*g,unsigned code,unsigned level,uint64_t any,uint64_t all,unsigned timeout,void*p){CHECK(h==77&&g[0]==0xca11c036&&code==1&&level==5&&any==2&&!all&&!timeout&&!p);return etw_fail==3?5:0;}
+uint32_t MS StartTraceA(uint64_t*h,const char*n,unsigned*p){CHECK(!strcmp(n,"ProcScope-Frames-123")&&p[0]==256&&p[10]==1&&p[11]==0x20000&&p[16]==0x100&&p[29]==120);if(etw_fail==1)return 5;*h=77;return 0;}
+uint64_t MS OpenTraceA(unsigned char*p){CHECK(!strcmp(*(char**)(p+8),"ProcScope-Frames-123")&&*(unsigned*)(p+28)==0x10001100&&*(void**)(p+432)&&*(void**)(p+408));return etw_fail==2?UINT64_MAX:88;}
+uint32_t MS EnableTraceEx2(uint64_t h,unsigned*g,unsigned code,unsigned level,uint64_t any,uint64_t all,unsigned timeout,void*p){CHECK(h==77&&code==1&&level==5&&!all&&!timeout&&!p);if(g[0]==0xca11c036){CHECK(any==2);return (etw_fail==3||etw_fail==4)?5:0;}CHECK(g[0]==0x802ec45a&&g[1]==0x4b831e99&&g[2]==0xc9872099&&g[3]==0x9dba7782&&any==0x08000000);return (etw_fail==3||etw_fail==5)?5:0;}
 uint32_t MS ProcessTrace(uint64_t*h,unsigned n,void*s,void*e){CHECK(*h==88&&n==1&&!s&&!e);return 0;}
 uint32_t MS CloseTrace(uint64_t h){CHECK(h==88);etw_close++;return 0;}
 uint32_t MS ControlTraceA(uint64_t h,const char*n,unsigned*p,unsigned code){CHECK(h==77&&!n&&(code==0||code==1));if(code)etw_stop++;else p[22]=etw_loss;return 0;}
 static void emit_frame(unsigned pid,uint64_t ts,uint64_t chain,int flags,int bits,int len,int id){unsigned char rec[112]={0},payload[24]={0};*(uint16_t*)(rec+4)=bits==32?0x20:0x40;*(unsigned*)(rec+12)=pid;*(uint64_t*)(rec+16)=ts;unsigned g[]={0xca11c036,0x4a2d0102,0x3cf0ada6,0xc9d3d5fe};memcpy(rec+24,g,16);*(uint16_t*)(rec+40)=id;*(uint16_t*)(rec+86)=len;*(void**)(rec+96)=payload;*(uint64_t*)payload=chain;*(unsigned*)(payload+bits/8)=flags;frame_event(rec);}
+static void emit_kernel(unsigned pid,unsigned tid,uint64_t ts,int id,int version,int task){unsigned char rec[112]={0};unsigned g[]={0x802ec45a,0x4b831e99,0xc9872099,0x9dba7782};*(unsigned*)(rec+8)=tid;*(unsigned*)(rec+12)=pid;*(uint64_t*)(rec+16)=ts;memcpy(rec+24,g,16);*(uint16_t*)(rec+40)=id;rec[42]=version;*(uint16_t*)(rec+46)=task;frame_event(rec);}
 static void test_frames(void){
  pause_generation=0; for(int i=1;i<=3;i++){etw_fail=i;frame_start();CHECK(!frame_on&&frame_error==5);}CHECK(etw_stop==2&&etw_close==1);etw_fail=0;frame_start();CHECK(frame_on&&!frame_error);frame_refresh();CHECK(frame_pid==42&&frame_rate==-1);
  emit_frame(42,1000000,1234,0,64,12,42);CHECK(frame_chain==1234&&frame_count==0);
@@ -373,5 +377,27 @@ static void test_frames(void){
  pause_generation=1;emit_frame(55,etw_qpc+20000,234,0,32,8,42);CHECK(frame_count==1);pause_generation=2;emit_frame(55,etw_qpc+30000,234,0,32,8,42);CHECK(frame_count==0);
  unsigned a[100];for(int i=0;i<100;i++)a[i]=4000;a[99]=20000;frame_stats(100,a);CHECK(frame_rate==240&&frame_ms==4160&&frame_low==50);frame_stats(1,a);CHECK(frame_rate==-1&&frame_low==-1);
  etw_loss=1;tick+=2;frame_buffer(NULL);frame_refresh();CHECK(frame_lost&&frame_rate==-1);etw_loss=0;frame_stop();CHECK(!frame_on&&frame_rate==-1&&etw_stop==3&&etw_close==2);pause_generation=0;
+ /* One-provider failure is not fatal. Forced kernel mode has honest unavailable state. */
+ etw_fail=5;frame_start();CHECK(frame_on&&frame_kernel_error==5&&!frame_dxgi_error);frame_cycle_mode();CHECK(strstr(frame_format(),"UNAVAILABLE"));frame_cycle_mode();frame_stop();
+ etw_fail=4;frame_start();CHECK(frame_on&&frame_dxgi_error==5&&!frame_kernel_error);frame_refresh();CHECK(frame_pid==55);emit_kernel(55,1,etw_qpc,184,1,0x6b);CHECK(frame_source==2);frame_stop();
+ etw_fail=0;frame_start();frame_refresh();CHECK(!frame_source&&frame_pid==55);
+ uint64_t start=etw_qpc+100000;
+ emit_kernel(99,7,start,184,1,0x6b);emit_kernel(55,7,start,184,2,0x6b);emit_kernel(55,7,start,183,1,0x6b);emit_kernel(55,7,start,184,1,0x6c);emit_kernel(55,0,start,184,1,0x6b);CHECK(!frame_source&&!frame_kernel_seen);
+ emit_kernel(55,7,start,184,1,0x6b);emit_kernel(55,8,start+1000,184,1,0x6b);CHECK(frame_source==2&&frame_chain==7&&!frame_count&&frame_kernel_seen==2);
+ for(int i=1;i<=240;i++)emit_kernel(55,7,start+i*4167ULL,184,1,0x6b);
+ etw_qpc=start+240*4167ULL;frame_refresh();CHECK(frame_source_ui==2&&frame_rate==240&&frame_ms==4167&&frame_low==240&&strstr(frame_format(),"KERNEL"));
+ /* Late DXGI event cannot replace newer kernel stream, then fresh DXGI wins. */
+ emit_frame(55,etw_qpc-1,11,0,64,12,42);CHECK(frame_source==2&&frame_count==240);
+ emit_frame(55,etw_qpc+1000,11,0,64,12,42);CHECK(frame_source==1&&!frame_count);
+ emit_kernel(55,7,etw_qpc+2000,184,1,0x6b);CHECK(frame_source==1&&!frame_count);
+ emit_frame(55,etw_qpc+11000,11,0,64,12,42);CHECK(frame_count==1&&frame_samples[0]==10000);
+ /* In AUTO kernel takes over only after a gap, with a clean baseline. */
+ emit_kernel(55,7,etw_qpc+2100000,184,1,0x6b);CHECK(frame_source==2&&!frame_count);
+ emit_kernel(55,7,etw_qpc+2110000,184,1,0x6b);CHECK(frame_count==1&&frame_samples[0]==10000);
+ frame_cycle_mode();CHECK(frame_mode==1&&!frame_source&&!frame_count&&frame_rate==-1);
+ emit_frame(55,etw_qpc+2200000,11,0,64,12,42);CHECK(!frame_source);
+ emit_kernel(55,9,etw_qpc+2200000,184,1,0x6b);emit_frame(55,etw_qpc+2201000,11,0,64,12,42);emit_kernel(55,9,etw_qpc+2210000,184,1,0x6b);CHECK(frame_source==2&&frame_count==1&&frame_samples[0]==10000);
+ frame_cycle_mode();CHECK(!frame_mode&&!frame_count&&!frame_source);frame_stop();
+ puts("PASS: dual-provider failure isolation, modern DxgKrnl descriptor/PID/thread filtering, 240 events/s, source isolation, AUTO fallback and forced kernel (mocked)");
  puts("PASS: opt-in ETW session failure/cleanup, DXGI event filtering (32/64-bit), single-chain 512-ring wrap, staleness, PID switch, pause, loss, mean and 1% low (mocked)");
 }

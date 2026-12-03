@@ -630,6 +630,36 @@ studio_metric_loop:
     mov r9d,LIME
     mov qword ptr [rsp+32],33
     call text_clipped
+    # Provider status, cumulative selected-PID events (not frames).
+    cmp dword ptr [rip+frame_on],0
+    je studio_source_mode
+    cmp dword ptr [rip+winh],770
+    jb studio_source_mode
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+studio_sources_fmt]
+    mov r8d,[rip+frame_dxgi_error]
+    mov r9d,[rip+frame_kernel_error]
+    call wsprintfA
+    T 300,711,valbuf,MUTED
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+studio_seen_fmt]
+    mov r8d,[rip+frame_dxgi_seen]
+    mov r9d,[rip+frame_kernel_seen]
+    call wsprintfA
+    cmp dword ptr [rip+winh],790
+    jb 6f
+    T 300,729,valbuf,MUTED
+6:
+studio_source_mode:
+    # Source mode label before profile status
+    lea r8,[rip+studio_mode_auto]
+    cmp dword ptr [rip+frame_mode],0
+    je 7f
+    lea r8,[rip+studio_mode_kernel]
+7:  mov ecx,300
+    mov edx,638
+    mov r9d,LIME
+    call draw_text
     mov eax,[rip+studio_status]
     lea r8,[rip+studio_unsaved]
     cmp eax,1
@@ -983,7 +1013,11 @@ position_done:
 leave
 .section .rdata,"dr"
 nav_studio: .asciz "07 / OVERLAY STUDIO"
-frame_spark_label: .asciz "PRESENT INTERVALS / 0-33ms CLIP"
+frame_spark_label: .asciz "EVENT INTERVALS / 0-33ms CLIP"
+studio_sources_fmt: .asciz "PROVIDER ERR / DX %u / K %u"
+studio_seen_fmt: .asciz "SEEN / DX %u / K %u"
+studio_mode_auto: .asciz "G / AUTO (DXGI PREFERRED)"
+studio_mode_kernel: .asciz "G / SOURCE KERNEL ONLY"
 studio_title: .asciz "07 / OVERLAY STUDIO"
 studio_controls: .asciz "01 / APPEARANCE & PROFILE"
 studio_preview: .asciz "03 / LIVE PREVIEW / 100%"

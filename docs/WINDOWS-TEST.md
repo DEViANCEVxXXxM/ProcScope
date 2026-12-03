@@ -1,3 +1,11 @@
+# v0.9.0 Windows acceptance — two frame sources
+
+- Close the previous ProcScope instance before testing. As a standard user verify hardware monitoring remains available on ETW access denied. If needed, start the bundled EXE elevated. Press H, then F; capture must be off at launch.
+- For a DX11/12 game, use AUTO and verify source DXGI, correct foreground PID, event counts and plausible rate. Toggle G to KERNEL ONLY: history resets and the source must become KERNEL if matching events are delivered. If it stays waiting, record provider return codes and counters in Studio (maximize), OS/driver, game, API and display mode.
+- Repeat in a native Vulkan game and optionally OpenGL, D3D9 and DXVK. Compare in a stable scene against Steam or a separate PresentMon measurement. Do not assume the kernel count equals Displayed FPS; record discrepancies and which source was active. Verify no double counting when both providers deliver events.
+- Try 60/120/240 FPS caps where supported, menu transitions, Alt+Tab, paused telemetry and two games/processes. Verify target/source change clears history and missing data is not presented as 0 FPS. Check F stop/restart, tray exit and no remaining owned session after normal exit.
+- Record self CPU/RAM with capture disabled/enabled and HUD only; compare game performance with independent tools. No live performance guarantee.
+
 # v0.8.0 Windows acceptance additions
 
 - Verify F and Studio capture button start/stop and status; check ETW permission failures do not affect hardware telemetry. Start capture only explicitly; verify no automatic start after restart.

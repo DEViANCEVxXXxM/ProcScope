@@ -1,15 +1,22 @@
-# Experimental DXGI PresentStart observer. Explicit opt-in; no injection.
+# Experimental DXGI / DxgKrnl present cadence observer. Explicit opt-in; no injection.
+# DxgKrnl Present_Info ID 184 v1 (PresentMon public ETW descriptors);
+# kernel completion cadence is not display cadence or confirmed per-swapchain FPS.
 # ETW ABI: Windows x64 EVENT_TRACE_PROPERTIES (120), EVENT_TRACE_LOGFILEA (456),
 # EVENT_RECORD header (80), UserDataLength +86, UserData +96.
 # UI thread controls session and reads results; callback owns samples under lock.
 .text
 enter frame_reset
+    mov dword ptr [rip+frame_source],0
     mov qword ptr [rip+frame_chain],0
     mov qword ptr [rip+frame_last],0
     mov dword ptr [rip+frame_count],0
     mov dword ptr [rip+frame_head],0
 leave
 enter frame_start
+    mov dword ptr [rip+frame_dxgi_error],-1
+    mov dword ptr [rip+frame_kernel_error],-1
+    mov dword ptr [rip+frame_dxgi_seen],0
+    mov dword ptr [rip+frame_kernel_seen],0
     lea rcx,[rip+frame_freq]
     call QueryPerformanceFrequency
     test eax,eax
@@ -69,9 +76,30 @@ enter frame_start
     mov qword ptr [rsp+48],0
     mov qword ptr [rsp+56],0
     call EnableTraceEx2
+    mov [rip+frame_dxgi_error],eax
+    # Independent optional provider: modern DxgKrnl Present keyword.
+    mov rcx,[rip+frame_session]
+    lea rdx,[rip+frame_kernel]
+    mov r8d,1
+    mov r9d,5
+    mov qword ptr [rsp+32],0x08000000
+    mov qword ptr [rsp+40],0
+    mov qword ptr [rsp+48],0
+    mov qword ptr [rsp+56],0
+    call EnableTraceEx2
+    mov [rip+frame_kernel_error],eax
     test eax,eax
-    jnz frame_enable_error
-    call frame_reset
+    jz 1f
+    cmp dword ptr [rip+frame_dxgi_error],0
+    jne frame_enable_error
+1:  call frame_reset
+    mov dword ptr [rip+frame_source_ui],0
+    mov dword ptr [rip+frame_dxgi_seen],0
+    mov dword ptr [rip+frame_kernel_seen],0
+    mov dword ptr [rip+frame_plot_count],0
+    mov dword ptr [rip+frame_rate],-1
+    mov dword ptr [rip+frame_ms],-1
+    mov dword ptr [rip+frame_low],-1
     mov dword ptr [rip+frame_pid],0
     mov dword ptr [rip+frame_lost],0
     mov qword ptr [rip+frame_last_query],0
@@ -137,6 +165,7 @@ enter frame_stop
     mov qword ptr [rip+frame_session],0
     mov qword ptr [rip+frame_consumer],-1
     call frame_reset
+    mov dword ptr [rip+frame_source_ui],0
     mov dword ptr [rip+frame_plot_count],0
     mov dword ptr [rip+frame_rate],-1
     mov dword ptr [rip+frame_ms],-1
@@ -187,31 +216,22 @@ enter frame_buffer
     test eax,eax
     jnz frame_buffer_done
     mov eax,[rip+frame_query+88]
+    or eax,[rip+frame_query+96]
     or eax,[rip+frame_query+100]
     jz frame_buffer_done
     mov dword ptr [rip+frame_lost],1
 frame_buffer_done:
     mov eax,1
 leave
-# Event: exact provider / ID / version / pointer-width / flags. No target process reads.
+# Source tags: 1 = DXGI API call / swapchain, 2 = kernel completion / thread.
+# Only one stream is published at a time. AUTO prefers DXGI, switches to kernel
+# only after a >2s gap. G forces kernel (or returns to AUTO). No cross-source deltas.
 enter frame_event
     cmp dword ptr [rip+frame_on],0
     je frame_event_exit
     test dword ptr [rip+pause_generation],1
     jnz frame_event_exit
     cmp dword ptr [rip+frame_lost],0
-    jne frame_event_exit
-    cmp dword ptr [rcx+24],0xca11c036
-    jne frame_event_exit
-    cmp dword ptr [rcx+28],0x4a2d0102
-    jne frame_event_exit
-    cmp dword ptr [rcx+32],0x3cf0ada6
-    jne frame_event_exit
-    cmp dword ptr [rcx+36],0xc9d3d5fe
-    jne frame_event_exit
-    cmp word ptr [rcx+40],42
-    jne frame_event_exit
-    cmp byte ptr [rcx+42],0
     jne frame_event_exit
     mov eax,[rcx+12]
     cmp eax,[rip+frame_pid]
@@ -220,15 +240,32 @@ enter frame_event
     jz frame_event_exit
     mov [rsp+96],eax
     mov rax,[rcx+16]
+    test rax,rax
+    jle frame_event_exit
     mov [rsp+104],rax
+    cmp dword ptr [rcx+24],0xca11c036
+    jne frame_event_kernel
+    cmp dword ptr [rcx+28],0x4a2d0102
+    jne frame_event_exit
+    cmp dword ptr [rcx+32],0x3cf0ada6
+    jne frame_event_exit
+    cmp dword ptr [rcx+36],0xc9d3d5fe
+    jne frame_event_exit
+    cmp dword ptr [rip+frame_dxgi_error],0
+    jne frame_event_exit
+    cmp word ptr [rcx+40],42
+    jne frame_event_exit
+    cmp byte ptr [rcx+42],0
+    jne frame_event_exit
+    mov dword ptr [rsp+120],1
     mov rdx,[rcx+96]
     test rdx,rdx
     jz frame_event_exit
-    test word ptr [rcx+4],0x20 # 32 bit event header
+    test word ptr [rcx+4],0x20
     jz frame_event_64
     cmp word ptr [rcx+86],8
     jb frame_event_exit
-    test dword ptr [rdx+4],1 # DXGI_PRESENT_TEST
+    test dword ptr [rdx+4],1
     jnz frame_event_exit
     mov eax,[rdx]
     jmp frame_event_chain
@@ -240,6 +277,30 @@ frame_event_64:
     test dword ptr [rdx+8],1
     jnz frame_event_exit
     mov rax,[rdx]
+    jmp frame_event_chain
+frame_event_kernel:
+    cmp dword ptr [rcx+24],0x802ec45a
+    jne frame_event_exit
+    cmp dword ptr [rcx+28],0x4b831e99
+    jne frame_event_exit
+    cmp dword ptr [rcx+32],0xc9872099
+    jne frame_event_exit
+    cmp dword ptr [rcx+36],0x9dba7782
+    jne frame_event_exit
+    cmp dword ptr [rip+frame_kernel_error],0
+    jne frame_event_exit
+    cmp word ptr [rcx+40],184
+    jne frame_event_exit
+    cmp byte ptr [rcx+42],1
+    jne frame_event_exit
+    cmp byte ptr [rcx+45],0 # Info opcode
+    jne frame_event_exit
+    cmp word ptr [rcx+46],0x6b # Present task
+    jne frame_event_exit
+    mov eax,[rcx+8] # ThreadId, not a swapchain identity
+    cmp eax,-1
+    je frame_event_exit
+    mov dword ptr [rsp+120],2
 frame_event_chain:
     test rax,rax
     jz frame_event_exit
@@ -256,7 +317,37 @@ frame_event_chain:
     je 1f
     mov [rip+frame_generation],eax
     call frame_reset
-1:  mov rcx,[rsp+112]
+1:  cmp dword ptr [rsp+120],1
+    jne frame_count_kernel
+    inc dword ptr [rip+frame_dxgi_seen]
+    cmp dword ptr [rip+frame_mode],1
+    je frame_event_unlock
+    jmp frame_select_source
+frame_count_kernel:
+    inc dword ptr [rip+frame_kernel_seen]
+frame_select_source:
+    mov eax,[rsp+120]
+    mov ecx,[rip+frame_source]
+    cmp eax,ecx
+    je frame_record
+    test ecx,ecx
+    jz frame_switch_source
+    # Never allow late events from a different source to reset the active stream.
+    mov rdx,[rsp+104]
+    sub rdx,[rip+frame_last]
+    jle frame_event_unlock
+    cmp eax,1 # prefer eligible DXGI over kernel in AUTO
+    je frame_switch_source
+    mov rax,[rip+frame_freq]
+    add rax,rax
+    cmp rdx,rax
+    jbe frame_event_unlock
+frame_switch_source:
+    call frame_reset
+    mov eax,[rsp+120]
+    mov [rip+frame_source],eax
+frame_record:
+    mov rcx,[rsp+112]
     mov rdx,[rsp+104]
     call frame_accept
 frame_event_unlock:
@@ -264,6 +355,26 @@ frame_event_unlock:
     call ReleaseSRWLockExclusive
 frame_event_exit:
 leave
+# UI source policy switch. No session restart; discard all previous intervals.
+enter frame_cycle_mode
+    lea rcx,[rip+frame_lock]
+    call AcquireSRWLockExclusive
+    xor dword ptr [rip+frame_mode],1
+    call frame_reset
+    mov dword ptr [rip+frame_source_ui],0
+    mov dword ptr [rip+frame_plot_count],0
+    mov dword ptr [rip+frame_rate],-1
+    mov dword ptr [rip+frame_ms],-1
+    mov dword ptr [rip+frame_low],-1
+    lea rcx,[rip+frame_lock]
+    call ReleaseSRWLockExclusive
+    cmp dword ptr [rip+hud_visible],0
+    je 1f
+    mov rcx,[rip+hud_window]
+    xor edx,edx
+    xor r8d,r8d
+    call InvalidateRect
+1: leave
 # Pure calculation under lock: one swapchain, reset on >2s gap, QPC intervals in us.
 # RCX chain, RDX timestamp. Ignores out-of-order events and other active chains.
 frame_accept:
@@ -344,13 +455,17 @@ frame_target_ready:
     cmp eax,[rip+frame_pid]
     je 1f
     mov [rip+frame_pid],eax
+    mov dword ptr [rip+frame_dxgi_seen],0
+    mov dword ptr [rip+frame_kernel_seen],0
     call frame_reset
 1:  mov eax,[rip+pause_generation]
     cmp eax,[rip+frame_generation]
     je 2f
     mov [rip+frame_generation],eax
     call frame_reset
-2:  mov eax,[rip+frame_count]
+2:  mov eax,[rip+frame_source]
+    mov [rip+frame_source_ui],eax
+    mov eax,[rip+frame_count]
     mov [rsp+100],eax
     mov rax,[rip+frame_last]
     mov [rsp+112],rax
@@ -485,14 +600,18 @@ frame_top_loop:
     mov [rip+frame_low],eax
 frame_stats_done:
 leave
-# Display string, always explicit that this is DXGI call cadence.
+# Display string: explicit source semantics; no FPS claim.
 enter frame_format
     lea rax,[rip+frame_off_text]
     cmp dword ptr [rip+frame_on],0
     jne 1f
     cmp dword ptr [rip+frame_error],0
     je frame_format_done
-    lea rcx,[rip+frame_text]
+    cmp dword ptr [rip+frame_error],5
+    jne 3f
+    lea rax,[rip+frame_denied_text]
+    jmp frame_format_done
+3:  lea rcx,[rip+frame_text]
     lea rdx,[rip+frame_errorfmt]
     mov r8d,[rip+frame_error]
     call wsprintfA
@@ -501,16 +620,29 @@ enter frame_format
     cmp dword ptr [rip+frame_lost],0
     jne frame_format_done
     lea rax,[rip+frame_wait_text]
-    cmp dword ptr [rip+frame_rate],0
+    cmp dword ptr [rip+frame_mode],0
+    je 3f
+    lea rax,[rip+frame_kernel_wait]
+    cmp dword ptr [rip+frame_kernel_error],0
+    je 3f
+    lea rax,[rip+frame_kernel_unavail]
+    jmp frame_format_done
+3:  cmp dword ptr [rip+frame_rate],0
     jl frame_format_done
     lea rcx,[rip+frame_text]
     lea rdx,[rip+frame_fmt]
-    mov r8d,[rip+frame_rate]
+    cmp dword ptr [rip+frame_source_ui],2
+    jne 3f
+    lea rdx,[rip+frame_kernel_fmt]
+3:  mov r8d,[rip+frame_rate]
     mov r9d,[rip+frame_ms]
     cmp dword ptr [rip+frame_low],0
     jl 2f
     lea rdx,[rip+frame_lowfmt]
-    mov eax,[rip+frame_low]
+    cmp dword ptr [rip+frame_source_ui],2
+    jne 3f
+    lea rdx,[rip+frame_kernel_lowfmt]
+3:  mov eax,[rip+frame_low]
     mov [rsp+32],rax
 2:  call wsprintfA
 frame_format_buf:
@@ -519,13 +651,19 @@ frame_format_done:
 leave
 .section .rdata,"dr"
 frame_dxgi: .long 0xca11c036,0x4a2d0102,0x3cf0ada6,0xc9d3d5fe
-frame_namefmt: .asciz "ProcScope-DXGI-%u"
-frame_off_text: .asciz "F / DXGI CAPTURE OFF"
-frame_wait_text: .asciz "DXGI / WAITING FOR PRESENT EVENTS"
-frame_lost_text: .asciz "DXGI / EVENTS LOST - RESTART CAPTURE"
-frame_errorfmt: .asciz "DXGI / ETW ERROR %u (F TO RETRY)"
+frame_kernel: .long 0x802ec45a,0x4b831e99,0xc9872099,0x9dba7782
+frame_namefmt: .asciz "ProcScope-Frames-%u"
+frame_off_text: .asciz "F / FRAME CAPTURE OFF"
+frame_wait_text: .asciz "AUTO / WAITING FOR PRESENT"
+frame_kernel_wait: .asciz "KERNEL / WAITING FOR PRESENT"
+frame_kernel_unavail: .asciz "KERNEL UNAVAILABLE / G AUTO"
+frame_denied_text: .asciz "ETW ACCESS DENIED (5)"
+frame_lost_text: .asciz "ETW LOSS / F OFF, F ON"
+frame_errorfmt: .asciz "ETW ERROR %u (F TO RETRY)"
 frame_fmt: .asciz "DXGI %u calls/s / %u us"
 frame_lowfmt: .asciz "DXGI %u/s / %u us / 1%%L %u"
+frame_kernel_fmt: .asciz "KERNEL %u events/s / %u us"
+frame_kernel_lowfmt: .asciz "KERNEL %u ev/s / %u us / 1%%L %u"
 .data
 .p2align 3
 frame_consumer: .quad -1
@@ -548,6 +686,13 @@ frame_name: .zero 64
 frame_text: .zero 128
 frame_samples: .zero 2048
 frame_copy: .zero 2048
+frame_dxgi_error: .zero 4
+frame_kernel_error: .zero 4
+frame_source: .zero 4
+frame_source_ui: .zero 4
+frame_mode: .zero 4
+frame_dxgi_seen: .zero 4
+frame_kernel_seen: .zero 4
 frame_on: .zero 4
 frame_done: .zero 4
 frame_trace_result: .zero 4
