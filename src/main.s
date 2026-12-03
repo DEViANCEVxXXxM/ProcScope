@@ -1,5 +1,7 @@
 .intel_syntax noprefix
 .text
+.equ SNAP_BYTES,4636
+.equ SNAP_DWORDS,1159
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
 .macro enter name
@@ -45,7 +47,7 @@ enter start
     mov qword ptr [rsp+40], rax
     mov rax, 1180
     mov qword ptr [rsp+48], rax
-    mov rax, 760
+    mov rax, 940
     mov qword ptr [rsp+56], rax
     mov rax, 0
     mov qword ptr [rsp+64], rax
@@ -59,6 +61,25 @@ enter start
     test rax,rax
     jz startup_fail
     mov [rip+window],rax
+    # Keep system caption buttons and snapping; customize supported DWM attributes.
+    mov dword ptr [rsp+96],1
+    mov rcx,rax
+    mov edx,20
+    lea r8,[rsp+96]
+    mov r9d,4
+    call DwmSetWindowAttribute
+    mov dword ptr [rsp+96],0x00141411
+    mov rcx,[rip+window]
+    mov edx,35
+    lea r8,[rsp+96]
+    mov r9d,4
+    call DwmSetWindowAttribute
+    mov dword ptr [rsp+96],0x00e9efed
+    mov rcx,[rip+window]
+    mov edx,36
+    lea r8,[rsp+96]
+    mov r9d,4
+    call DwmSetWindowAttribute
     # INVOKE ShowWindow | Q:window | 5
     mov rcx, qword ptr [rip+window]
     mov rdx, 5
@@ -125,20 +146,21 @@ enter wndproc
     call DefWindowProcA
     jmp wp_return
 wm_create:
-    call init_telemetry
     call init_fonts
-    call sample_all
-    # INVOKE SetTimer | L:96 | 1 | 1000 | 0
+    call start_worker
+    test eax,eax
+    jz timer_fail
+    # INVOKE SetTimer | L:96 | 1 | 250 | 0
     mov rcx, qword ptr [rsp+96]
     mov rdx, 1
-    mov r8, 1000
+    mov r8, 250
     mov r9, 0
     call SetTimer
     test rax,rax
     jz timer_fail
     jmp wp_zero
 timer_fail:
-    call shutdown_telemetry
+    call stop_worker
     call free_fonts
     mov rax,-1
     jmp wp_return
@@ -147,7 +169,9 @@ wm_timer:
     jne wp_zero
     cmp dword ptr [rip+paused],0
     jne wp_zero
-    call sample_all
+    call refresh_snapshot
+    test eax,eax
+    jz wp_zero
     # INVOKE InvalidateRect | L:96 | 0 | 0
     mov rcx, qword ptr [rsp+96]
     mov rdx, 0
@@ -161,13 +185,7 @@ wm_key:
     bt qword ptr [rsp+120],30
     jc wp_zero
     xor dword ptr [rip+paused],1
-    cmp dword ptr [rip+paused],0
-    jne key_redraw
-    # Resume with fresh baselines, and add a visual gap.
-    mov dword ptr [rip+cpu_ready],0
-    mov dword ptr [rip+net_ready],0
-    mov dword ptr [rip+pdh_ready],0
-    call sample_all
+    lock inc dword ptr [rip+pause_generation]
 key_redraw:
     # INVOKE InvalidateRect | L:96 | 0 | 0
     mov rcx, qword ptr [rsp+96]
@@ -198,15 +216,15 @@ wm_erase:
     jmp wp_return
 wm_minmax:
     mov rax,[rsp+120]
-    mov dword ptr [rax+24],900
-    mov dword ptr [rax+28],650
+    mov dword ptr [rax+24],1080
+    mov dword ptr [rax+28],820
     jmp wp_zero
 wm_destroy:
     # INVOKE KillTimer | L:96 | 1
     mov rcx, qword ptr [rsp+96]
     mov rdx, 1
     call KillTimer
-    call shutdown_telemetry
+    call stop_worker
     call free_fonts
     # INVOKE PostQuitMessage | 0
     mov rcx, 0
@@ -216,5 +234,6 @@ wp_zero:
 wp_return:
 leave
 .include "telemetry.inc"
+.include "worker.inc"
 .include "ui.inc"
 .include "data.inc"

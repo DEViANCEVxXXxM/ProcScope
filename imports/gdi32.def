@@ -19,3 +19,4 @@ EXPORTS
     MoveToEx
     SetPixelV
     LineTo
+    CreatePen

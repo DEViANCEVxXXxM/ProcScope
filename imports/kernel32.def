@@ -7,3 +7,11 @@ EXPORTS
     GetTickCount64
     GetSystemPowerStatus
     lstrlenA
+    CreateEventA
+    CreateThread
+    CloseHandle
+    SetEvent
+    WaitForSingleObject
+    AcquireSRWLockExclusive
+    ReleaseSRWLockExclusive
+    TryAcquireSRWLockExclusive

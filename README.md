@@ -4,53 +4,55 @@
 
 ![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-202529?style=flat-square)
 ![Assembly](https://img.shields.io/badge/language-x86--64%20Assembly-bdff5b?style=flat-square)
-![Status](https://img.shields.io/badge/status-0.1.0%20experimental-ffa43c?style=flat-square)
+![Status](https://img.shields.io/badge/status-0.2.0%20experimental-ffa43c?style=flat-square)
 
-![ProcScope dashboard design concept, with illustrative data](docs/dashboard-concept.svg)
+ProcScope is a small Windows system monitor with a cyberbrutalist interface: hard-edged panels, high-contrast typography and live history graphs. The application is Intel-syntax x86-64 assembly, assembled with LLVM and linked directly against Windows system DLLs. No C/C++ runtime, .NET, third-party runtime, driver, installer or background service is required.
 
-*Design concept with illustrative values, not a screenshot of the executable.*
+[Русская документация](docs/README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Windows test checklist](docs/WINDOWS-TEST.md)
 
-ProcScope is a small, experimental Windows system monitor with a cyberbrutalist interface: hard-edged panels, high-contrast typography and live history graphs. The application is written in Intel-syntax x86-64 assembly, assembled with LLVM and linked directly against Windows system DLLs. There is no C/C++ runtime, .NET, third-party runtime library, driver, installer or background service.
+## Current capabilities (0.2.0)
 
-[Русская документация](docs/README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
-
-## Current capabilities
-
-| Subsystem | v0.1.0 |
+| Subsystem | Telemetry |
 | --- | --- |
-| CPU | Aggregate busy percentage via `GetSystemTimes` |
-| Memory | Physical memory load via `GlobalMemoryStatusEx` |
-| Storage | Aggregate physical disk read/write throughput via PDH |
-| Network | Aggregate receive/transmit throughput of active hardware Ethernet/Wi-Fi interfaces |
-| Power | Battery charge, where available |
-| GPU / VRAM | Reserved panel, no telemetry yet |
-| Processes / sensors | Planned, not implemented |
+| CPU | Aggregate busy percentage; activity bars for up to 64 logical processors in PDH enumeration order |
+| Memory | Physical memory load, used / total GiB |
+| GPU | Busiest observed physical engine across all adapters, aggregating valid per-process engine samples |
+| Video memory | Sum of valid dedicated GPU memory usage counters across adapters, MiB and independent graph |
+| Storage | Aggregate physical disk read/write throughput |
+| Network | Aggregate receive/transmit throughput of active hardware Ethernet/Wi-Fi |
+| Power | Battery charge, when available; AC status when charge is unavailable |
 
-- Approximately one sample per second, with a 120-sample rolling history.
-- Shared auto-scaled axes for read/write and RX/TX; fixed 0–100% axes for percentage metrics.
-- Missing samples are displayed as `N/A`, not zero, and produce gaps in history.
-- Space pauses or resumes sampling. The dashboard can be resized.
-- Local-only operation; the application does not make network requests or require administrator rights by design.
+- Seven panels arranged in an asymmetric three-row dashboard; CPU and VRAM span two columns.
+- 120-sample rolling history for nine metrics. Approximately one sample per second (collection time adds to the interval). No synthetic data.
+- Missing values are `N/A`, not zero; graphs break at invalid samples. Space pauses/resumes with an explicit gap and fresh rate baselines.
+- A dedicated worker owns telemetry; the UI refreshes immutable local copies of published snapshots. The lock is held only while copying snapshots, never during provider calls.
+- Dark native caption on Windows versions supporting the relevant DWM attributes; standard window controls retained.
+- Local-only operation; the application makes no external network requests and does not require administrator privileges by design.
 
 ## Download and run
 
-Target: Windows 10/11 x64. Download the Windows ZIP from the repository's **Releases** section once a release has been published, extract it, and run `ProcScope.exe`. Alternatively, build from source below. No installation is needed. The executable is unsigned and may trigger Windows reputation warnings. Do not bypass warnings for downloads you do not trust; verify the checksum and source or build locally.
+Target: Windows 10/11 x64. Extract the Windows release ZIP and run `ProcScope.exe`. LLVM is needed only to build from source. The executable is unsigned; verify its SHA-256 or build locally.
 
-This is an **experimental pre-release**, not a validated production monitor. The packaged EXE has been cross-built and statically inspected; Windows runtime behavior has not yet been verified. See [known limitations](#known-limitations).
+**Experimental pre-release.** Version 0.1 was observed running on Windows. Version 0.2 has been cross-built and tested using Linux ABI-compatible API mocks; its new GPU/VRAM providers, worker lifecycle and GUI still require live Windows verification. See the test checklist.
 
-## Build from source
+## Build
 
-Install [LLVM](https://github.com/llvm/llvm-project/releases) with `clang` and `lld-link` on PATH. The original cross-build used LLVM 17. No Windows SDK import libraries or CRT are required; the build scripts create import libraries from the supplied `.def` files.
+Install [LLVM](https://github.com/llvm/llvm-project/releases). The build requires `clang` and `lld-link`, not Windows SDK import libraries or CRT. Import libraries are generated from the supplied `.def` files.
 
-Windows (PowerShell, from the repository root):
+Windows PowerShell, from the repository root:
 
 ```powershell
 .\build.ps1
+.\ProcScope.exe
 ```
 
-If your local execution policy blocks the script, review its contents before choosing a process-scoped policy or build it manually.
+The script checks PATH, the standard LLVM installation directory, and an optional explicit location. For a custom installation:
 
-Linux (x86-64, cross-build):
+```powershell
+.\build.ps1 -LLVMPath 'C:\Program Files\LLVM\bin'
+```
+
+Linux x86-64 cross-build and tests:
 
 ```sh
 sh build.sh
@@ -58,41 +60,38 @@ python3 tests/run_linux.py
 python3 tests/verify_pe.py ProcScope.exe
 ```
 
-Output: `ProcScope.exe` in the repository root. Python 3 and a Linux C toolchain are needed only for tests; C is used for API mocks, not for the application. CI runs the Linux cross-build, telemetry tests and PE inspection.
+C is used only for the Linux API mocks and is not part of the EXE. CI performs these same checks. Output is `ProcScope.exe` at the repository root.
 
-## Project layout
+## Layout
 
 ```text
-src/main.s          Win32 lifecycle and scheduling
-src/telemetry.inc   Sampling and provider routines
-src/data.inc        Metric slots, history and descriptors
-src/ui.inc          GDI panels and graph rendering
+src/main.s          Window lifetime, input and UI timer
+src/worker.inc      Worker lifetime, synchronized snapshots
+src/telemetry.inc   CPU / RAM / PDH / network / power providers
+src/data.inc        Metric slots, snapshot ABI, panel/layout descriptors
+src/ui.inc          GDI dashboard and graph rendering
 imports/            Windows DLL export definitions
-tests/             Linux mock tests and PE validation
-docs/              Architecture, Russian notes, visual concept
-.github/            CI and issue templates
+tests/             Mock tests and PE validation
+docs/              Architecture, Russian notes, Windows checklist
+.github/           CI and issue templates
 ```
 
 ## Known limitations
 
-- Windows GUI, live API behavior, DPI scaling and runtime resource consumption have not been measured or verified. High-DPI awareness and Unicode UI are not implemented.
-- Sampling currently runs in the UI thread; slow APIs can stall rendering. GDI backbuffers are allocated during painting.
-- CPU totals can be limited to the current processor group on systems with more than 64 logical processors.
-- Disk and network metrics are aggregates; VPN/virtual interfaces are not separately included. Network baseline resets use interface count and an XOR of LUIDs; individual adapter resets are not fully handled.
-- Rates are integer KiB/s; history uses sample indices rather than absolute timestamps. GPU, VRAM, per-device graphs, process tables and temperatures are not implemented.
-- PDH counter availability varies across systems. Missing data is reported as unavailable.
+- GPU engine names and availability depend on Windows/WDDM counters. GPU results are a maximum of valid grouped samples, not a guarantee of parity with Task Manager; VRAM is the total observed dedicated usage, not a percentage of physical capacity. Missing counters or oversized arrays return `N/A`. Dedicated usage may not be meaningful on integrated graphics.
+- GPU, disk and network panels are aggregates; individual adapter, disk and NIC histories and device names are not implemented. CPU bars are the first 64 enumerated logical processors, not stable sorted physical core identities or per-core history. CPU total uses `GetSystemTimes`, which can be limited to one processor group on systems with more than 64 logical processors.
+- Fixed history/registry capacity, 1 MiB PDH array workspace and 4096 GPU engine groups. The app is not yet a dynamic device registry.
+- Temperature, process explorer, detailed power, shared GPU memory, DPI awareness, Unicode text and resource overhead measurement remain planned.
+- Collection is approximately one second plus API execution time, not a precisely timestamped timeline. A stuck provider can delay shutdown (the UI joins the worker on exit) and leave the last snapshot displayed. No stale indicator yet.
+- GDI backbuffers are recreated per paint. No benchmark on real Windows for version 0.2 yet.
 
 ## Roadmap
 
-1. Dynamic device and metric registry, explicit sample validity and timestamps.
-2. GPU/VRAM discovery and utilization; CPU per-core, per-disk and per-interface graphs.
-3. Independent sampling thread, stable snapshots and improved rendering / DPI support.
-4. Process explorer and optional power/temperature providers, subject to hardware and driver support.
+1. Live Windows validation of v0.2 GPU/VRAM, CPU core and worker behavior; profile overhead.
+2. Stable device identities, adapter names, per-GPU/per-disk/per-interface histories, monotonic timestamps and explicit validity states.
+3. Detail navigation, process table, DPI-aware sizing and chart interaction.
+4. Sensors and power providers where safely supported; no mandatory drivers or third-party runtimes.
 
-## Contributing
+## Contributing / license
 
-Bug reports, reproducible Windows test results and assembly patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Never include private device identifiers or sensitive process data in public reports.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Bug reports, reproducible Windows test results and assembly patches are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Never include private device identifiers or sensitive process data in public reports. MIT — see [LICENSE](LICENSE).

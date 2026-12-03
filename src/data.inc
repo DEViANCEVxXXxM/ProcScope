@@ -1,17 +1,17 @@
 .section .rdata,"dr"
 classname: .asciz "ProcScopeNative"
-titlebar: .asciz "ProcScope / Native Telemetry 0.1"
+titlebar: .asciz "ProcScope / Native Telemetry 0.2"
 err_start: .asciz "Could not initialize ProcScope."
 mono: .asciz "Consolas"
 brand: .asciz "PROC//SCOPE"
-tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   001"
+tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   002"
 live_msg: .asciz "LIVE // 1s TICK"
 pause_msg: .asciz "PAUSED // HOLD"
 space_msg: .asciz "SPACE: PAUSE / RESUME"
-footer: .asciz "PS-001  /  120 SAMPLES  /  LOCAL ONLY  /  N/A = NO VALID DATA"
+footer: .asciz "PS-002  /  120 SAMPLES  /  LOCAL ONLY  /  N/A = NO VALID DATA"
 small_msg: .asciz "Increase window size to see the dashboard."
-axis_pct: .asciz "0-100%  /  120 samples"
-axis_fmt: .asciz "0-%u KiB/s  /  AUTO"
+axis_pct: .asciz "0-100% / ~120s .. NOW"
+axis_fmt: .asciz "0-%u KiB/s / AUTO"
 fmt_pct: .asciz "%u%%"
 fmt_kib: .asciz "%u KiB/s"
 fmt_mib: .asciz "%u.%u MiB/s"
@@ -22,13 +22,28 @@ name_ram: .asciz "02 / MEMORY"
 name_gpu: .asciz "03 / GRAPHICS"
 name_disk: .asciz "04 / STORAGE"
 name_net: .asciz "05 / NETWORK"
-name_power: .asciz "06 / POWER"
+name_power: .asciz "07 / POWER"
 sub_cpu: .asciz "CPU BUSY / SYSTEM TIMES"
 sub_ram: .asciz "PHYSICAL MEMORY LOAD"
-sub_gpu: .asciz "GPU + VRAM / PROVIDER PENDING"
+sub_gpu: .asciz "BUSIEST ENGINE / ALL ADAPTERS"
 sub_disk: .asciz "PHYSICAL DISKS / AGGREGATE"
 sub_net: .asciz "ACTIVE HARDWARE ETH / WI-FI"
 sub_power: .asciz "BATTERY / SYSTEM STATUS"
+name_vram: .asciz "06 / VIDEO MEMORY"
+sub_vram: .asciz "DEDICATED USAGE / ALL ADAPTERS"
+fmt_mem: .asciz "%u.%u / %u.%u GiB"
+fmt_vram: .asciz "%u MiB"
+axis_vram: .asciz "0-%u MiB / AUTO"
+core_label: .asciz "LOGICAL CPU / FIRST 64"
+core_missing: .asciz "CORE DATA N/A"
+ac_online: .asciz "AC ONLINE"
+ac_offline: .asciz "AC OFFLINE"
+ac_unknown: .asciz "POWER STATUS UNKNOWN"
+gpu_path: .asciz "\\GPU Engine(*)\\Utilization Percentage"
+vram_path: .asciz "\\GPU Adapter Memory(*)\\Dedicated Usage"
+core_path: .asciz "\\Processor Information(*)\\% Processor Time"
+.p2align 3
+layout_table: .long 0,0,2, 2,0,1, 0,1,1, 1,1,1, 2,1,1, 0,2,2, 2,2,1
 label_read: .asciz "READ"
 label_write: .asciz "WRITE"
 label_rx: .asciz "RECEIVE"
@@ -50,6 +65,9 @@ panels:
 .long 4,5,BLUE,PURPLE
 .quad name_net,sub_net,label_rx,label_tx
 .long 1,0,0,0
+.long 8,-1,PINK,0
+.quad name_vram,sub_vram,0,0
+.long 2,0,0,0
 .long 6,-1,YELLOW,0
 .quad name_power,sub_power,0,0
 .long 0,0,0,0
@@ -96,10 +114,55 @@ cpu_ready: .zero 4
 net_ready: .zero 4
 pdh_ready: .zero 4
 paused: .zero 4
+# Worker-owned contiguous snapshot. UI uses a distinct copy.
+.p2align 3
+snapshot_begin:
 next_slot: .zero 4
 sample_count: .zero 4
-values: .zero 32
-history: .zero 3840
+values: .zero 36
+history: .zero 4320
+core_count: .zero 4
+core_values: .zero 256
+ram_used_mib: .zero 4
+ram_total_mib: .zero 4
+ac_state: .zero 4
+snapshot_end:
+.if (snapshot_end-snapshot_begin) != SNAP_BYTES
+.error "Snapshot ABI size mismatch"
+.endif
+.p2align 3
+published: .zero SNAP_BYTES
+render_snapshot: .zero SNAP_BYTES
+.equ render_values,render_snapshot+(values-snapshot_begin)
+.equ render_history,render_snapshot+(history-snapshot_begin)
+.equ render_next_slot,render_snapshot+(next_slot-snapshot_begin)
+.equ render_core_count,render_snapshot+(core_count-snapshot_begin)
+.equ render_core_values,render_snapshot+(core_values-snapshot_begin)
+.equ render_ram_used,render_snapshot+(ram_used_mib-snapshot_begin)
+.equ render_ram_total,render_snapshot+(ram_total_mib-snapshot_begin)
+.equ render_ac,render_snapshot+(ac_state-snapshot_begin)
+.p2align 3
+snapshot_lock: .zero 8
+stop_event: .zero 8
+worker_handle: .zero 8
+pause_generation: .zero 4
+worker_generation: .zero 4
+snapshot_ready: .zero 4
+published_generation: .zero 4
+gpu_handle: .zero 8
+vram_handle: .zero 8
+core_handle: .zero 8
+array_size: .zero 4
+array_count: .zero 4
+.p2align 3
+# Bounded static workspaces; no allocation during collection.
+array_buffer: .zero 1048576
+gpu_keys: .zero 32768
+gpu_sums: .zero 16384
+basew: .zero 4
+core_i: .zero 4
+core_x: .zero 4
+core_w: .zero 4
 winw: .zero 4
 winh: .zero 4
 saved_dc: .zero 4

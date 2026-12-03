@@ -1,6 +1,20 @@
-# Requires clang.exe and lld-link.exe from LLVM, on PATH. No Windows SDK or CRT.
+# Requires LLVM clang and lld-link. No Windows SDK or CRT.
+param([string]$LLVMPath = $env:LLVM_BIN)
+
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
+if ($LLVMPath) {
+    if (-not (Test-Path (Join-Path $LLVMPath 'clang.exe'))) { throw "Invalid LLVMPath: $LLVMPath" }
+    $env:Path = "$LLVMPath;$env:Path"
+} elseif ($env:ProgramFiles) {
+    $candidate = Join-Path $env:ProgramFiles 'LLVM\bin'
+    if (Test-Path (Join-Path $candidate 'clang.exe')) { $env:Path = "$candidate;$env:Path" }
+}
+foreach ($name in @('clang','lld-link')) {
+    if (-not (Get-Command $name -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw "Missing $name. Install LLVM with winget install --id LLVM.LLVM --exact, or pass -LLVMPath <bin-directory>."
+    }
+}
 New-Item -ItemType Directory -Force build | Out-Null
 function Run-Tool($tool, [string[]]$arguments) {
     & $tool @arguments

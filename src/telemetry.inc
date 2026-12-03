@@ -1,8 +1,8 @@
 # Provider output: non-negative int32, or -1 for missing/warm-up.
-# Metric indices: CPU RAM diskR diskW netRX netTX battery GPU.
+# Metric indices: CPU RAM diskR diskW netRX netTX battery GPU VRAM.
 enter init_telemetry
     lea rax,[rip+history]
-    mov ecx,960
+    mov ecx,1080
 init_hist:
     mov dword ptr [rax],-1
     add rax,4
@@ -35,6 +35,18 @@ add_write:
     jz init_done
     mov qword ptr [rip+disk_write_handle],0
 init_done:
+    cmp qword ptr [rip+pdh_query],0
+    je init_return
+    lea rcx,[rip+gpu_path]
+    lea rdx,[rip+gpu_handle]
+    call add_optional_counter
+    lea rcx,[rip+vram_path]
+    lea rdx,[rip+vram_handle]
+    call add_optional_counter
+    lea rcx,[rip+core_path]
+    lea rdx,[rip+core_handle]
+    call add_optional_counter
+init_return:
 leave
 enter shutdown_telemetry
     cmp qword ptr [rip+pdh_query],0
@@ -46,8 +58,15 @@ enter shutdown_telemetry
 shutdown_done:
 leave
 enter sample_all
+    call collect_metrics
+    call publish_sample
+leave
+enter collect_metrics
+    mov dword ptr [rip+core_count],0
+    mov dword ptr [rip+ac_state],-1
+    mov dword ptr [rip+ram_total_mib],0
     lea rax,[rip+values]
-    mov ecx,8
+    mov ecx,9
 clear_values:
     mov dword ptr [rax],-1
     add rax,4
@@ -58,11 +77,24 @@ clear_values:
     call sample_disk
     call sample_net
     call sample_power
-    # All providers publish atomically on UI thread; shared chronological slot.
+leave
+# Append an explicit discontinuity on resume; no provider calls here.
+enter publish_gap
+    lea rax,[rip+values]
+    mov ecx,9
+clear_gap:
+    mov dword ptr [rax],-1
+    add rax,4
+    dec ecx
+    jnz clear_gap
+    call publish_sample
+leave
+enter publish_sample
+    # Single producer; shared chronological slot.
     lea r8,[rip+values]
     lea r9,[rip+history]
     mov ecx,[rip+next_slot]
-    mov edx,8
+    mov edx,9
 publish_loop:
     mov eax,[r8]
     mov [r9+rcx*4],eax
@@ -126,6 +158,16 @@ enter sample_ram
     cmp eax,100
     ja ram_done
     mov [rip+values+4],eax
+    mov rax,[rip+memstatus+8]
+    mov rcx,rax
+    sub rcx,[rip+memstatus+16]
+    jc ram_done
+    shr rax,20
+    shr rcx,20
+    cmp rax,0x7fffffff
+    ja ram_done
+    mov [rip+ram_total_mib],eax
+    mov [rip+ram_used_mib],ecx
 ram_done:
 leave
 enter sample_disk
@@ -146,6 +188,9 @@ enter sample_disk
     mov rcx, qword ptr [rip+disk_write_handle]
     call read_pdh_rate
     mov [rip+values+12],eax
+    call sample_gpu
+    call sample_vram
+    call sample_cores
     jmp disk_done
 disk_baseline:
     mov dword ptr [rip+pdh_ready],1
@@ -291,6 +336,8 @@ enter sample_power
     call GetSystemPowerStatus
     test eax,eax
     jz power_done
+    movzx eax,byte ptr [rip+powerstatus]
+    mov [rip+ac_state],eax
     test byte ptr [rip+powerstatus+1],128
     jnz power_done
     movzx eax,byte ptr [rip+powerstatus+2]
@@ -298,4 +345,246 @@ enter sample_power
     ja power_done
     mov [rip+values+24],eax
 power_done:
+leave
+# Optional wildcard counters. On failure the handle stays null.
+enter add_optional_counter
+    mov [rsp+96],rdx
+    mov r9,rdx
+    mov rdx,rcx
+    mov rcx,[rip+pdh_query]
+    xor r8d,r8d
+    call PdhAddEnglishCounterA
+    test eax,eax
+    jz optional_done
+    mov rdx,[rsp+96]
+    mov qword ptr [rdx],0
+optional_done:
+leave
+# Read a wildcard array into a fixed-capacity aligned buffer.
+# rcx=handle, edx=PDH format; returns count or 0. No retry on overflow.
+enter read_array
+    test rcx,rcx
+    jz array_bad
+    mov dword ptr [rip+array_size],1048576
+    mov dword ptr [rip+array_count],0
+    lea r8,[rip+array_size]
+    lea r9,[rip+array_count]
+    lea rax,[rip+array_buffer]
+    mov [rsp+32],rax
+    call PdhGetFormattedCounterArrayA
+    test eax,eax
+    jnz array_bad
+    mov eax,[rip+array_count]
+    cmp eax,32768
+    ja array_bad
+    jmp array_done
+array_bad:
+    xor eax,eax
+array_done:
+leave
+# GPU counters are per PID/engine. Group by full physical-engine suffix
+# (LUID, physical adapter, engine index/type), then take busiest group.
+# 4096 bounded hash slots; values in hundredths of a percent.
+enter sample_gpu
+    mov rcx,[rip+gpu_handle]
+    mov edx,0x1200 # PDH_FMT_DOUBLE | PDH_FMT_NOSCALE
+    call read_array
+    test eax,eax
+    jz gpu_done
+    mov [rsp+96],eax
+    lea rdx,[rip+gpu_keys]
+    xor eax,eax
+    mov ecx,4096
+ gpu_clear:
+    mov [rdx],rax
+    add rdx,8
+    dec ecx
+    jnz gpu_clear
+    lea rax,[rip+array_buffer]
+    mov [rsp+104],rax
+    mov dword ptr [rsp+112],-1 # max valid basis points
+ gpu_loop:
+    mov r10,[rsp+104]
+    cmp dword ptr [r10+8],1
+    ja gpu_next
+    mov r8,[r10]
+    test r8,r8
+    jz gpu_next
+    cmp dword ptr [r8],0x5f646970 # pid_
+    jne gpu_next
+    add r8,4
+    mov ecx,12
+ gpu_pid:
+    movzx eax,byte ptr [r8]
+    cmp al,'_'
+    je gpu_suffix
+    sub al,'0'
+    cmp al,9
+    ja gpu_next
+    inc r8
+    dec ecx
+    jnz gpu_pid
+    jmp gpu_next
+ gpu_suffix:
+    inc r8
+    cmp dword ptr [r8],0x6469756c # luid
+    jne gpu_next
+    movsd xmm0,[r10+16]
+    xorpd xmm1,xmm1
+    ucomisd xmm0,xmm1
+    jp gpu_next
+    jb gpu_next
+    mov eax,100
+    cvtsi2sd xmm1,eax
+    minsd xmm0,xmm1
+    mulsd xmm0,xmm1
+    cvttsd2si r11d,xmm0
+    # Hash suffix, bounded to 256 chars.
+    mov eax,2166136261
+    xor ecx,ecx
+ gpu_hash:
+    movzx edx,byte ptr [r8+rcx]
+    test dl,dl
+    jz gpu_hash_end
+    xor eax,edx
+    imul eax,eax,16777619
+    inc ecx
+    cmp ecx,256
+    jb gpu_hash
+    jmp gpu_next
+ gpu_hash_end:
+    and eax,4095
+    mov r9d,4096
+ gpu_probe:
+    lea rdx,[rip+gpu_keys]
+    mov r10,[rdx+rax*8]
+    test r10,r10
+    jz gpu_insert
+    xor ecx,ecx
+ gpu_compare:
+    mov dl,[r8+rcx]
+    cmp dl,[r10+rcx]
+    jne gpu_collision
+    test dl,dl
+    jz gpu_accumulate
+    inc ecx
+    jmp gpu_compare
+ gpu_collision:
+    inc eax
+    and eax,4095
+    dec r9d
+    jnz gpu_probe
+    jmp gpu_done # overflow = unavailable, not partial total
+ gpu_insert:
+    lea rdx,[rip+gpu_keys]
+    mov [rdx+rax*8],r8
+    lea rdx,[rip+gpu_sums]
+    mov dword ptr [rdx+rax*4],0
+ gpu_accumulate:
+    lea rdx,[rip+gpu_sums]
+    add r11d,[rdx+rax*4]
+    mov ecx,10000
+    cmp r11d,ecx
+    cmova r11d,ecx
+    mov [rdx+rax*4],r11d
+    cmp r11d,[rsp+112]
+    cmovl r11d,[rsp+112]
+    mov [rsp+112],r11d
+ gpu_next:
+    add qword ptr [rsp+104],24
+    dec dword ptr [rsp+96]
+    jnz gpu_loop
+    mov eax,[rsp+112]
+    test eax,eax
+    js gpu_done
+    add eax,50
+    xor edx,edx
+    mov ecx,100
+    div ecx
+    mov [rip+values+28],eax
+ gpu_done:
+leave
+enter sample_vram
+    mov rcx,[rip+vram_handle]
+    mov edx,0x1400 # PDH_FMT_LARGE | PDH_FMT_NOSCALE
+    call read_array
+    test eax,eax
+    jz vram_done
+    mov ecx,eax
+    lea rdx,[rip+array_buffer]
+    xor r8d,r8d
+    xor r9d,r9d
+ vram_loop:
+    cmp dword ptr [rdx+8],1
+    ja vram_next
+    mov rax,[rdx+16]
+    test rax,rax
+    js vram_next
+    add r8,rax
+    jc vram_done
+    inc r9d
+ vram_next:
+    add rdx,24
+    dec ecx
+    jnz vram_loop
+    test r9d,r9d
+    jz vram_done
+    shr r8,20
+    cmp r8,0x7fffffff
+    ja vram_done
+    mov [rip+values+32],r8d
+ vram_done:
+leave
+enter sample_cores
+    mov rcx,[rip+core_handle]
+    mov edx,0x1400 # PDH_FMT_LARGE | PDH_FMT_NOSCALE
+    call read_array
+    test eax,eax
+    jz cores_done
+    mov ecx,eax
+    lea rdx,[rip+array_buffer]
+    lea r9,[rip+core_values]
+    xor r10d,r10d
+ cores_loop:
+    mov r8,[rdx]
+    test r8,r8
+    jz cores_next
+    # Only group,processor names (not _Total or group,_Total).
+    mov r11d,8
+ core_group:
+    mov al,[r8]
+    cmp al,','
+    je core_number
+    sub al,'0'
+    cmp al,9
+    ja cores_next
+    inc r8
+    dec r11d
+    jnz core_group
+    jmp cores_next
+ core_number:
+    inc r8
+    mov al,[r8]
+    sub al,'0'
+    cmp al,9
+    ja cores_next
+    mov eax,-1
+    cmp dword ptr [rdx+8],1
+    ja core_save
+    mov rax,[rdx+16]
+    cmp rax,100
+    jbe core_save
+    mov eax,-1
+ core_save:
+    mov [r9+r10*4],eax
+    inc r10d
+    cmp r10d,64
+    je cores_publish
+ cores_next:
+    add rdx,24
+    dec ecx
+    jnz cores_loop
+ cores_publish:
+    mov [rip+core_count],r10d
+ cores_done:
 leave

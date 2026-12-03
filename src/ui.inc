@@ -105,6 +105,9 @@ enter free_fonts
     # INVOKE DeleteObject | Q:font_big
     mov rcx, qword ptr [rip+font_big]
     call DeleteObject
+    mov qword ptr [rip+font_small],0
+    mov qword ptr [rip+font_medium],0
+    mov qword ptr [rip+font_big],0
 leave
 # rcx font handle; if unavailable retain default.
 enter select_font
@@ -228,38 +231,43 @@ render_frame:
     call rect
     call render_header
     # Compact fallback only when an externally forced window is too small.
-    cmp dword ptr [rip+winw],820
+    cmp dword ptr [rip+winw],1020
     jl small_window
-    cmp dword ptr [rip+winh],560
+    cmp dword ptr [rip+winh],750
     jl small_window
     mov eax,[rip+winw]
     sub eax,64
     xor edx,edx
     mov ecx,3
     div ecx
-    mov [rip+cardw],eax
+    mov [rip+basew],eax
     mov eax,[rip+winh]
-    sub eax,154
-    shr eax,1
+    sub eax,166
+    xor edx,edx
+    mov ecx,3
+    div ecx
     mov [rip+cardh],eax
     mov dword ptr [rip+panel_no],0
 panel_loop:
     mov eax,[rip+panel_no]
-    xor edx,edx
-    mov ecx,3
-    div ecx
-    imul eax,[rip+cardh]
-    add eax,96
-    cmp dword ptr [rip+panel_no],3
-    jb panel_y
+    imul eax,12
+    lea rdx,[rip+layout_table]
+    add rdx,rax
+    mov eax,[rip+basew]
     add eax,12
-panel_y:
-    mov [rip+cy],eax
-    mov eax,[rip+cardw]
-    add eax,12
-    imul eax,edx
+    imul eax,[rdx]
     add eax,20
     mov [rip+card_x],eax
+    mov eax,[rip+cardh]
+    add eax,12
+    imul eax,[rdx+4]
+    add eax,96
+    mov [rip+cy],eax
+    mov eax,[rip+basew]
+    add eax,12
+    imul eax,[rdx+8]
+    sub eax,12
+    mov [rip+cardw],eax
     mov eax,[rip+panel_no]
     shl rax,6
     lea rcx,[rip+panels]
@@ -267,7 +275,7 @@ panel_y:
     mov [rip+panel],rax
     call render_panel
     inc dword ptr [rip+panel_no]
-    cmp dword ptr [rip+panel_no],6
+    cmp dword ptr [rip+panel_no],7
     jb panel_loop
     jmp frame_footer
 small_window:
@@ -523,14 +531,14 @@ enter render_panel
     call draw_text
     # Two channels share one scale. Single metric uses a prominent value.
     add dword ptr [rip+ty],19
-    cmp dword ptr [rip+rateflag],0
-    jne panel_dual
+    cmp dword ptr [rip+rateflag],1
+    je panel_dual
     # INVOKE select_font | Q:font_big
     mov rcx, qword ptr [rip+font_big]
     call select_font
     # INVOKE format_value | D:metric1 | 0
     mov ecx, dword ptr [rip+metric1]
-    mov rdx, 0
+    mov edx,[rip+rateflag]
     call format_value
     # INVOKE draw_text | D:tx | D:ty | @valbuf | D:color1
     mov ecx, dword ptr [rip+tx]
@@ -538,6 +546,7 @@ enter render_panel
     lea r8, [rip+valbuf]
     mov r9d, dword ptr [rip+color1]
     call draw_text
+    call render_extra
     jmp panel_graph
 panel_dual:
     # INVOKE select_font | Q:font_medium
@@ -651,9 +660,11 @@ vertical_grid:
     # INVOKE find_scale | D:metric1
     mov ecx, dword ptr [rip+metric1]
     call find_scale
-    # INVOKE find_scale | D:metric2
-    mov ecx, dword ptr [rip+metric2]
+    cmp dword ptr [rip+metric2],-1
+    je scale_round
+    mov ecx,[rip+metric2]
     call find_scale
+scale_round:
     # Round to next power of two where representable.
     mov eax,[rip+scale]
     dec eax
@@ -688,6 +699,10 @@ vertical_grid:
     # INVOKE wsprintfA | @axisbuf | @axis_fmt | D:scale
     lea rcx, [rip+axisbuf]
     lea rdx, [rip+axis_fmt]
+    cmp dword ptr [rip+rateflag],2
+    jne axis_units
+    lea rdx,[rip+axis_vram]
+axis_units:
     mov r8d, dword ptr [rip+scale]
     call wsprintfA
     # INVOKE draw_text | D:tx | D:ty | @axisbuf | MUTED
@@ -709,13 +724,21 @@ leave
 # format_value(metric id, rate flag). Bounded output buffer (64 bytes).
 enter format_value
     mov [rsp+96],edx
-    lea rax,[rip+values]
+    lea rax,[rip+render_values]
     mov eax,[rax+rcx*4]
     test eax,eax
     js format_missing
     mov [rsp+104],eax
     cmp dword ptr [rsp+96],0
     je format_percent
+    cmp dword ptr [rsp+96],2
+    jne format_rate
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+fmt_vram]
+    mov r8d,eax
+    call wsprintfA
+    jmp format_done
+format_rate:
     cmp eax,1024
     jb format_kib
     # One decimal place; display MiB/s for higher throughput.
@@ -754,7 +777,7 @@ leave
 # find_scale: update shared max with valid history.
 find_scale:
     imul rcx,480
-    lea rax,[rip+history]
+    lea rax,[rip+render_history]
     add rax,rcx
     mov edx,[rip+scale]
     mov ecx,120
@@ -770,17 +793,35 @@ scale_loop:
 # graph_series(metric, color). Split line at every invalid sample.
 enter graph_series
     imul rcx,480
-    lea rax,[rip+history]
+    lea rax,[rip+render_history]
     add rax,rcx
     mov [rsp+96],rax
     mov [rsp+104],edx
-    # INVOKE SetDCPenColor | Q:drawdc | LD:104
-    mov rcx, qword ptr [rip+drawdc]
-    mov edx, dword ptr [rsp+104]
+    xor ecx,ecx
+    mov edx,2
+    mov r8d,[rsp+104]
+    call CreatePen
+    mov [rsp+64],rax
+    mov qword ptr [rsp+72],0
+    test rax,rax
+    jz series_stock_pen
+    mov rdx,rax
+    mov rcx,[rip+drawdc]
+    call SelectObject
+    test rax,rax
+    jz series_stock_pen
+    cmp rax,-1
+    je series_stock_pen
+    mov [rsp+72],rax
+    jmp series_pen_ready
+series_stock_pen:
+    mov rcx,[rip+drawdc]
+    mov edx,[rsp+104]
     call SetDCPenColor
+series_pen_ready:
     mov dword ptr [rsp+112],0 # x index
     mov dword ptr [rsp+116],0 # contiguous flag
-    mov eax,[rip+next_slot]
+    mov eax,[rip+render_next_slot]
     mov [rsp+120],eax # chronological ring index
 series_loop:
     mov rax,[rsp+96]
@@ -845,4 +886,143 @@ series_index:
     inc dword ptr [rsp+112]
     cmp dword ptr [rsp+112],120
     jb series_loop
+    cmp qword ptr [rsp+72],0
+    je series_delete_pen
+    mov rcx,[rip+drawdc]
+    mov rdx,[rsp+72]
+    call SelectObject
+series_delete_pen:
+    mov rcx,[rsp+64]
+    test rcx,rcx
+    jz series_end
+    call DeleteObject
+series_end:
+leave
+# Secondary context without mixing units on a graph.
+enter render_extra
+    cmp dword ptr [rip+metric1],0
+    je extra_core
+    cmp dword ptr [rip+metric1],1
+    je extra_ram
+    cmp dword ptr [rip+metric1],6
+    je extra_power
+    jmp extra_done
+extra_ram:
+    cmp dword ptr [rip+render_ram_total],0
+    je extra_done
+    mov rcx,[rip+font_small]
+    call select_font
+    mov eax,[rip+render_ram_used]
+    mov r8d,eax
+    shr r8d,10
+    and eax,1023
+    imul eax,10
+    shr eax,10
+    mov r9d,eax
+    mov eax,[rip+render_ram_total]
+    mov edx,eax
+    shr edx,10
+    mov [rsp+32],rdx
+    and eax,1023
+    imul eax,10
+    shr eax,10
+    mov [rsp+40],rax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+fmt_mem]
+    call wsprintfA
+    mov ecx,[rip+tx]
+    add ecx,102
+    mov edx,[rip+ty]
+    add edx,10
+    lea r8,[rip+valbuf]
+    mov r9d,WHITE
+    call draw_text
+    jmp extra_done
+extra_power:
+    cmp dword ptr [rip+render_values+24],-1
+    jne extra_done
+    mov rcx,[rip+font_small]
+    call select_font
+    lea r8,[rip+ac_unknown]
+    cmp dword ptr [rip+render_ac],1
+    jne extra_ac_off
+    lea r8,[rip+ac_online]
+    jmp extra_ac_text
+extra_ac_off:
+    cmp dword ptr [rip+render_ac],0
+    jne extra_ac_text
+    lea r8,[rip+ac_offline]
+extra_ac_text:
+    mov ecx,[rip+tx]
+    add ecx,92
+    mov edx,[rip+ty]
+    add edx,10
+    mov r9d,MUTED
+    call draw_text
+    jmp extra_done
+extra_core:
+    mov rcx,[rip+font_small]
+    call select_font
+    mov ecx,[rip+tx]
+    add ecx,175
+    mov [rip+core_x],ecx
+    mov edx,[rip+ty]
+    sub edx,3
+    lea r8,[rip+core_label]
+    cmp dword ptr [rip+render_core_count],0
+    jne extra_core_title
+    lea r8,[rip+core_missing]
+extra_core_title:
+    mov r9d,MUTED
+    call draw_text
+    mov ecx,[rip+render_core_count]
+    test ecx,ecx
+    jz extra_done
+    mov eax,[rip+cardw]
+    sub eax,201
+    xor edx,edx
+    div ecx
+    cmp eax,24
+    jbe core_width
+    mov eax,24
+core_width:
+    mov [rip+core_w],eax
+    mov dword ptr [rip+core_i],0
+core_bar_loop:
+    mov ecx,[rip+core_x]
+    mov edx,[rip+ty]
+    add edx,16
+    mov r8d,[rip+core_w]
+    dec r8d
+    mov r9d,23
+    mov qword ptr [rsp+32],GRID
+    call rect
+    lea rax,[rip+render_core_values]
+    mov ecx,[rip+core_i]
+    mov eax,[rax+rcx*4]
+    test eax,eax
+    js core_bar_next
+    imul eax,23
+    xor edx,edx
+    mov ecx,100
+    div ecx
+    test eax,eax
+    jz core_bar_next
+    mov r9d,eax
+    mov edx,[rip+ty]
+    add edx,39
+    sub edx,eax
+    mov ecx,[rip+core_x]
+    mov r8d,[rip+core_w]
+    dec r8d
+    mov qword ptr [rsp+32],LIME
+    call rect
+core_bar_next:
+    mov eax,[rip+core_w]
+    add [rip+core_x],eax
+    inc dword ptr [rip+core_i]
+    mov eax,[rip+core_i]
+    cmp eax,[rip+render_core_count]
+    jb core_bar_loop
+extra_done:
 leave
