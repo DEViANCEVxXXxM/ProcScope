@@ -21,3 +21,22 @@ EXPORTS
     SetProcessDpiAwarenessContext
     GetDpiForWindow
     SetWindowPos
+    TrackMouseEvent
+    LoadIconA
+    RegisterHotKey
+    UnregisterHotKey
+    RegisterWindowMessageA
+    DestroyWindow
+    IsWindowVisible
+    IsIconic
+    SetForegroundWindow
+    GetForegroundWindow
+    MonitorFromWindow
+    GetMonitorInfoA
+    SetLayeredWindowAttributes
+    CreatePopupMenu
+    AppendMenuA
+    TrackPopupMenu
+    DestroyMenu
+    GetCursorPos
+    PostMessageA

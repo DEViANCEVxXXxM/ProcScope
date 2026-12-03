@@ -20,3 +20,8 @@ EXPORTS
     GetActiveProcessorCount
     GetLogicalProcessorInformationEx
     K32GetPerformanceInfo
+    GetProcessTimes
+    K32GetProcessMemoryInfo
+    LoadLibraryExA
+    GetProcAddress
+    FreeLibrary

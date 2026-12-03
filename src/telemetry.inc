@@ -52,6 +52,15 @@ init_done:
     lea rcx,[rip+disk_dev_write_path]
     lea rdx,[rip+disk_dev_write]
     call add_optional_counter
+    lea rcx,[rip+disk_iops_path]
+    lea rdx,[rip+disk_iops_handle]
+    call add_optional_counter
+    lea rcx,[rip+disk_latency_path]
+    lea rdx,[rip+disk_latency_handle]
+    call add_optional_counter
+    lea rcx,[rip+disk_idle_path]
+    lea rdx,[rip+disk_idle_handle]
+    call add_optional_counter
 init_return:
 leave
 enter shutdown_telemetry
@@ -69,6 +78,7 @@ enter sample_all
 leave
 enter collect_metrics
     call registry_clear
+    call clear_instrument
     mov eax,[rip+sample_count]
     xor edx,edx
     mov ecx,15
@@ -94,10 +104,16 @@ clear_values:
     call sample_disk
     call sample_net
     call sample_power
+    call sample_self
+    call sample_sensors
+    call sample_disk_sensors
 leave
 # Append an explicit discontinuity on resume; no provider calls here.
 enter publish_gap
+    call clear_sensors
+    mov dword ptr [rip+disk_sensor_running],0
     call registry_clear
+    call clear_instrument
     lea rax,[rip+values]
     mov ecx,9
 clear_gap:
@@ -216,6 +232,15 @@ enter sample_disk
     mov rcx,[rip+disk_dev_write]
     mov edx,8
     call sample_disk_devices
+    mov rcx,[rip+disk_iops_handle]
+    xor edx,edx
+    call sample_disk_instrument
+    mov rcx,[rip+disk_latency_handle]
+    mov edx,1
+    call sample_disk_instrument
+    mov rcx,[rip+disk_idle_handle]
+    mov edx,2
+    call sample_disk_instrument
     jmp disk_done
 disk_baseline:
     mov dword ptr [rip+pdh_ready],1

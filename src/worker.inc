@@ -60,6 +60,7 @@ worker_stop_done:
 leave
 enter worker_main
     call init_telemetry
+    call init_sensors
 worker_loop:
     mov eax,[rip+pause_generation]
     cmp eax,[rip+worker_generation]
@@ -68,6 +69,7 @@ worker_loop:
     mov dword ptr [rip+cpu_ready],0
     mov dword ptr [rip+net_ready],0
     mov dword ptr [rip+pdh_ready],0
+    mov dword ptr [rip+self_ready],0
     test eax,1
     jnz worker_wait
     call publish_gap
@@ -104,6 +106,7 @@ worker_wait:
     call WaitForSingleObject
     cmp eax,258 # WAIT_TIMEOUT
     je worker_loop
+    call shutdown_sensors
     call shutdown_telemetry
     xor eax,eax
 leave

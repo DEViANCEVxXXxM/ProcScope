@@ -1,15 +1,15 @@
 .section .rdata,"dr"
 classname: .asciz "ProcScopeNative"
-titlebar: .asciz "ProcScope / Hardware Telemetry 0.4.0"
+titlebar: .asciz "ProcScope / Hardware Telemetry 0.6.0"
 err_start: .asciz "Could not initialize ProcScope."
 mono: .asciz "Consolas"
 displayface: .asciz "Segoe UI"
 brand: .asciz "PROC//SCOPE"
-tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   004"
+tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   006"
 live_msg: .asciz "LIVE // 1s TICK"
 pause_msg: .asciz "PAUSED // HOLD"
 space_msg: .asciz "SPACE: PAUSE / RESUME"
-footer: .asciz "PS-004  /  120 SAMPLES  /  LOCAL ONLY  /  N/A = NO VALID DATA"
+footer: .asciz "PS-006 / LOCAL / 120 SAMPLES / N/A = NO DATA"
 small_msg: .asciz "Increase window size to see the dashboard."
 axis_pct: .asciz "0-100% / ~120s .. NOW"
 axis_fmt: .asciz "0-%u KiB/s / AUTO"
@@ -146,7 +146,72 @@ mem_processes: .asciz "SYSTEM PROCESSES"
 .p2align 3
 mem_tile_labels: .quad mem_commit,mem_limit,mem_cache,mem_paged,mem_nonpaged,mem_processes
 perf_offsets: .byte 8,16,48,64,72
+.p2align 3
+one_million: .double 1000000.0
+one_hundred: .double 100.0
+disk_iops_path: .asciz "\\PhysicalDisk(*)\\Disk Transfers/sec"
+disk_latency_path: .asciz "\\PhysicalDisk(*)\\Avg. Disk sec/Transfer"
+disk_idle_path: .asciz "\\PhysicalDisk(*)\\% Idle Time"
+ins_tick_fmt: .asciz "T - %u ticks"
+ins_sample_fmt: .asciz "T - %u ticks / %s"
+ins_min: .asciz "MIN"
+ins_avg: .asciz "AVG"
+ins_peak: .asciz "PEAK"
+self_cpu_fmt: .asciz "%u.%u%u%%"
+self_fmt: .asciz "SELF CPU %s / WS %s / PRIVATE %s"
+num_fmt: .asciz "%u"
+latency_fmt: .asciz "%u us"
+link_fmt: .asciz "%u Mb/s"
+disk_iops_label: .asciz "TRANSFERS / SEC"
+disk_latency_label: .asciz "AVG LATENCY"
+disk_active_label: .asciz "ACTIVE TIME"
+net_link_label: .asciz "LINK RX / TX"
+net_total_label: .asciz "TOTAL RX / TX"
+net_errors_label: .asciz "ERRORS RX / TX"
+net_discards_label: .asciz "DROPS RX / TX"
+gpu_load_label: .asciz "BUSIEST ENGINE"
+gpu_used_label: .asciz "DEDICATED USED"
+gpu_total_label: .asciz "DEDICATED TOTAL"
+.p2align 3
+disk_summary_labels: .quad disk_iops_label,disk_latency_label,disk_active_label,disk_temp_label
+net_summary_labels: .quad net_link_label,net_total_label,net_errors_label,net_discards_label
+gpu_summary_labels: .quad gpu_load_label,gpu_used_label,gpu_total_label
+engine_marker: .asciz "_engtype_"
+engine_3d: .asciz "3D"
+engine_compute: .asciz "Compute"
+engine_copy: .asciz "Copy"
+engine_encode: .asciz "VideoEncode"
+engine_decode: .asciz "VideoDecode"
+eng_l0: .asciz "3D"
+eng_l1: .asciz "COMPUTE"
+eng_l2: .asciz "COPY"
+eng_l3: .asciz "ENCODE"
+eng_l4: .asciz "DECODE"
+eng_l5: .asciz "OTHER"
+.p2align 3
+engine_types: .quad engine_3d,engine_compute,engine_copy,engine_encode,engine_decode
+engine_labels: .quad eng_l0,eng_l1,eng_l2,eng_l3,eng_l4,eng_l5
+stat_labels: .quad ins_min,ins_avg,ins_peak
+topo_core_label: .asciz "CORES / LOGICAL"
+topo_pair_fmt: .asciz "%u / %u"
+topo_smt_active: .asciz "SMT ACTIVE"
+topo_smt_inactive: .asciz "SMT INACTIVE"
+topo_cache_line: .asciz "L%u %u KiB"
+topo_cache_na_line: .asciz "L%u N/A"
+topo_socket_line: .asciz "SOCKETS %u"
+topo_numa_line: .asciz "NUMA %u"
+topo_group_line: .asciz "GROUPS %u"
+topo_unknown_short: .asciz "N/A"
+topo_clock_label: .asciz "OS REPORTED CLOCK"
+topo_clock_line: .asciz "%u MHz"
+topo_clock_max_line: .asciz "MAX %u MHz"
+topo_clock_max_na_text: .asciz "MAX N/A"
+topo_up_line: .asciz "UP %uh %um"
+tick_75: .asciz "75"
+tick_25: .asciz "25"
 .data
+inspect_x: .long -1
+inspect_y: .long -1
 nav_selected: .long -1
 ui_dpi: .long 96
 area_enabled: .long 1
@@ -213,6 +278,11 @@ cpu_mhz: .zero 4
 cpu_max_mhz: .zero 4
 uptime_min: .zero 4
 mem_extra: .zero 32
+self_cpu_bp: .zero 4
+self_ws_mib: .zero 4
+self_private_mib: .zero 4
+instrument_records: .zero REG_CAP*32
+sensor_values: .zero 24
 snapshot_end:
 .if (snapshot_end-snapshot_begin) != SNAP_BYTES
 .error "Snapshot ABI size mismatch"
@@ -236,6 +306,11 @@ render_snapshot: .zero SNAP_BYTES
 .equ render_mem_extra,render_snapshot+(mem_extra-snapshot_begin)
 .equ render_ac,render_snapshot+(ac_state-snapshot_begin)
 .p2align 3
+.equ render_self_cpu,render_snapshot+(self_cpu_bp-snapshot_begin)
+.equ render_self_ws,render_snapshot+(self_ws_mib-snapshot_begin)
+.equ render_self_private,render_snapshot+(self_private_mib-snapshot_begin)
+.equ render_instrument,render_snapshot+(instrument_records-snapshot_begin)
+.equ render_sensors,render_snapshot+(sensor_values-snapshot_begin)
 snapshot_lock: .zero 8
 stop_event: .zero 8
 worker_handle: .zero 8
@@ -317,7 +392,7 @@ disk_dev_pathbuf: .zero 64
 disk_property_buf: .zero 1024
 
 .p2align 3
-nav_ids: .zero 132*4
+nav_ids: .zero 133*4
 nav_count: .zero 4
 nav_pos: .zero 4
 nav_first: .zero 4
@@ -374,3 +449,61 @@ mem_tile_y: .zero 4
 mem_tile_w: .zero 4
 
 capacity_text: .zero 32
+
+.p2align 3
+self_create: .zero 8
+self_exit: .zero 8
+self_kernel: .zero 8
+self_user: .zero 8
+self_prev: .zero 8
+self_tick: .zero 8
+self_ready: .zero 4
+.p2align 3
+self_memory: .zero 80
+disk_iops_handle: .zero 8
+disk_latency_handle: .zero 8
+disk_idle_handle: .zero 8
+
+inspect_enabled: .zero 4
+inspect_stats: .zero 16
+ins_box_x: .zero 4
+ins_box_y: .zero 4
+ins_line: .zero 128
+
+self_cpu_text: .zero 32
+self_ws_text: .zero 32
+summary_ptr: .zero 8
+summary_count: .zero 4
+summary_stride: .zero 4
+summary_i: .zero 4
+summary_x: .zero 4
+plot_x: .zero 4
+plot_w: .zero 4
+plot_split: .zero 4
+
+engine_columns: .zero 4
+engine_row_y: .zero 4
+mem_columns: .zero 4
+mem_rows: .zero 4
+mem_tile_h: .zero 4
+stats_x: .zero 4
+stats_y: .zero 4
+stats_values: .zero 16
+stats_i: .zero 4
+inspect_region_count: .zero 4
+inspect_regions: .zero 16*64
+
+.p2align 3
+inspect_pair_ptr: .zero 8
+
+.p2align 3
+compose_dc: .zero 8
+compose_bmp: .zero 8
+compose_old: .zero 8
+frame_valid: .zero 4
+buffer_w: .zero 4
+buffer_h: .zero 4
+mouse_tracking: .zero 4
+mouse_raw_x: .zero 4
+mouse_raw_y: .zero 4
+mouse_present: .zero 4

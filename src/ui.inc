@@ -162,76 +162,205 @@ enter draw_text
     mov qword ptr [rsp+32], rax
     call TextOutA
 leave
-enter paint_dashboard
-    mov eax,[rip+clientrect+8]
-    mov [rip+physical_w],eax
-    mov [rip+winw],eax
-    mov eax,[rip+clientrect+12]
-    mov [rip+physical_h],eax
-    mov [rip+winh],eax
-    cmp dword ptr [rip+winw],0
-    jle paint_done
-    cmp eax,0
-    jle paint_done
-    mov qword ptr [rip+backdc],0
-    mov qword ptr [rip+backbmp],0
-    mov rax,[rip+paintdc]
-    mov [rip+drawdc],rax
-    # INVOKE CreateCompatibleDC | Q:paintdc
-    mov rcx, qword ptr [rip+paintdc]
+# Persistent buffers: base scene and optional hover composition. Triple = DC/bitmap/old.
+enter alloc_frame_buffer
+    mov [rsp+96],rcx
+    mov rcx,[rip+paintdc]
     call CreateCompatibleDC
     test rax,rax
-    jz render_frame
-    mov [rip+backdc],rax
-    # INVOKE CreateCompatibleBitmap | Q:paintdc | D:winw | D:winh
-    mov rcx, qword ptr [rip+paintdc]
-    mov edx, dword ptr [rip+winw]
-    mov r8d, dword ptr [rip+winh]
+    jz buffer_failed
+    mov rcx,[rsp+96]
+    mov [rcx],rax
+    mov rcx,[rip+paintdc]
+    mov edx,[rip+physical_w]
+    mov r8d,[rip+physical_h]
     call CreateCompatibleBitmap
     test rax,rax
-    jz render_frame
-    mov [rip+backbmp],rax
-    # INVOKE SelectObject | Q:backdc | Q:backbmp
-    mov rcx, qword ptr [rip+backdc]
-    mov rdx, qword ptr [rip+backbmp]
+    jz buffer_failed
+    mov rcx,[rsp+96]
+    mov [rcx+8],rax
+    mov rdx,rax
+    mov rcx,[rcx]
     call SelectObject
     test rax,rax
-    jz render_frame
+    jz buffer_failed
     cmp rax,-1
-    je render_frame
-    mov [rip+oldbmp],rax
-    mov rax,[rip+backdc]
-    mov [rip+drawdc],rax
-render_frame:
-    # INVOKE SaveDC | Q:drawdc
-    mov rcx, qword ptr [rip+drawdc]
+    je buffer_failed
+    mov rcx,[rsp+96]
+    mov [rcx+16],rax
+    mov eax,1
+    jmp buffer_alloc_done
+buffer_failed:
+    mov rcx,[rsp+96]
+    call free_frame_buffer
+    xor eax,eax
+buffer_alloc_done:
+leave
+enter free_frame_buffer
+    mov [rsp+96],rcx
+    mov rdx,[rcx+16]
+    test rdx,rdx
+    jz buffer_delete_dc
+    mov rcx,[rcx]
+    call SelectObject
+buffer_delete_dc:
+    mov rcx,[rsp+96]
+    mov rcx,[rcx]
+    test rcx,rcx
+    jz buffer_delete_bitmap
+    call DeleteDC
+buffer_delete_bitmap:
+    mov rcx,[rsp+96]
+    mov rcx,[rcx+8]
+    test rcx,rcx
+    jz buffer_clear
+    call DeleteObject
+buffer_clear:
+    mov rcx,[rsp+96]
+    mov qword ptr [rcx],0
+    mov qword ptr [rcx+8],0
+    mov qword ptr [rcx+16],0
+leave
+enter free_frame_buffers
+    lea rcx,[rip+compose_dc]
+    call free_frame_buffer
+    lea rcx,[rip+backdc]
+    call free_frame_buffer
+    mov dword ptr [rip+frame_valid],0
+leave
+# Copy physical pixels between DCs, both in their restored default mapping.
+enter frame_blit
+    mov [rsp+40],rdx
+    xor edx,edx
+    xor r8d,r8d
+    mov r9d,[rip+physical_w]
+    mov eax,[rip+physical_h]
+    mov [rsp+32],rax
+    mov qword ptr [rsp+48],0
+    mov qword ptr [rsp+56],0
+    mov qword ptr [rsp+64],0x00cc0020
+    call BitBlt
+leave
+enter begin_frame_draw
+    mov rcx,[rip+drawdc]
     call SaveDC
     mov [rip+saved_dc],eax
     call setup_ui_scale
-    # INVOKE GetStockObject | 18 # DC_BRUSH
-    mov rcx, 18 # DC_BRUSH
+    mov ecx,18
     call GetStockObject
     mov rdx,rax
     mov rcx,[rip+drawdc]
     call SelectObject
-    # INVOKE GetStockObject | 19 # DC_PEN
-    mov rcx, 19 # DC_PEN
+    mov ecx,19
     call GetStockObject
     mov rdx,rax
     mov rcx,[rip+drawdc]
     call SelectObject
-    # INVOKE SetBkMode | Q:drawdc | 1
-    mov rcx, qword ptr [rip+drawdc]
-    mov rdx, 1
+    mov rcx,[rip+drawdc]
+    mov edx,1
     call SetBkMode
-    # INVOKE rect | 0 | 0 | D:winw | D:winh | BG
-    mov rcx, 0
-    mov rdx, 0
-    mov r8d, dword ptr [rip+winw]
-    mov r9d, dword ptr [rip+winh]
-    mov rax, BG
-    mov qword ptr [rsp+32], rax
+leave
+enter end_frame_draw
+    mov edx,[rip+saved_dc]
+    test edx,edx
+    jz end_draw_done
+    mov rcx,[rip+drawdc]
+    call RestoreDC
+end_draw_done:
+leave
+enter paint_dashboard
+    mov eax,[rip+clientrect+8]
+    test eax,eax
+    jle paint_done
+    mov [rip+physical_w],eax
+    mov eax,[rip+clientrect+12]
+    test eax,eax
+    jle paint_done
+    mov [rip+physical_h],eax
+    cmp eax,[rip+buffer_h]
+    jne resize_buffers
+    mov eax,[rip+physical_w]
+    cmp eax,[rip+buffer_w]
+    je buffers_ready
+resize_buffers:
+    call free_frame_buffers
+    mov eax,[rip+physical_w]
+    mov [rip+buffer_w],eax
+    mov eax,[rip+physical_h]
+    mov [rip+buffer_h],eax
+buffers_ready:
+    cmp qword ptr [rip+backdc],0
+    jne have_base
+    lea rcx,[rip+backdc]
+    call alloc_frame_buffer
+    test eax,eax
+    jz direct_frame
+have_base:
+    cmp dword ptr [rip+frame_valid],1
+    je present_frame
+    mov rax,[rip+backdc]
+    mov [rip+drawdc],rax
+    call draw_base_frame
+    mov dword ptr [rip+frame_valid],1
+present_frame:
+    cmp dword ptr [rip+inspect_x],0
+    jl base_only
+    cmp qword ptr [rip+compose_dc],0
+    jne have_compose
+    lea rcx,[rip+compose_dc]
+    call alloc_frame_buffer
+    test eax,eax
+    jz direct_overlay
+have_compose:
+    mov rcx,[rip+compose_dc]
+    mov rdx,[rip+backdc]
+    call frame_blit
+    test eax,eax
+    jz direct_overlay
+    mov rax,[rip+compose_dc]
+    mov [rip+drawdc],rax
+    call begin_frame_draw
+    call draw_inspection
+    call end_frame_draw
+    mov rcx,[rip+paintdc]
+    mov rdx,[rip+compose_dc]
+    call frame_blit
+    jmp paint_done
+base_only:
+    mov rcx,[rip+paintdc]
+    mov rdx,[rip+backdc]
+    call frame_blit
+    jmp paint_done
+direct_overlay:
+    mov rcx,[rip+paintdc]
+    mov rdx,[rip+backdc]
+    call frame_blit
+    jmp draw_direct_overlay
+direct_frame:
+    mov rax,[rip+paintdc]
+    mov [rip+drawdc],rax
+    call draw_base_frame
+draw_direct_overlay:
+    mov rax,[rip+paintdc]
+    mov [rip+drawdc],rax
+    call begin_frame_draw
+    call draw_inspection
+    call end_frame_draw
+paint_done:
+leave
+enter draw_base_frame
+    mov eax,[rip+physical_w]
+    mov [rip+winw],eax
+    mov eax,[rip+physical_h]
+    mov [rip+winh],eax
+    call begin_frame_draw
+    xor ecx,ecx
+    xor edx,edx
+    mov r8d,[rip+winw]
+    mov r9d,[rip+winh]
+    mov qword ptr [rsp+32],BG
     call rect
+    mov dword ptr [rip+inspect_region_count],0
     call render_header
     # Compact fallback only when an externally forced window is too small.
     cmp dword ptr [rip+winw],1020
@@ -272,49 +401,22 @@ frame_footer:
     lea r8, [rip+footer]
     mov r9, MUTED
     call draw_text
-    cmp dword ptr [rip+saved_dc],0
-    je blit_frame
-    # INVOKE RestoreDC | Q:drawdc | D:saved_dc
-    mov rcx, qword ptr [rip+drawdc]
-    mov edx, dword ptr [rip+saved_dc]
-    call RestoreDC
-blit_frame:
-    mov rax,[rip+drawdc]
-    cmp rax,[rip+paintdc]
-    je clean_frame
-    # INVOKE BitBlt | Q:paintdc | 0 | 0 | D:winw | D:winh | Q:backdc | 0 | 0 | 0x00cc0020
-    mov rcx, qword ptr [rip+paintdc]
-    mov rdx, 0
-    mov r8, 0
-    mov r9d, dword ptr [rip+physical_w]
-    mov eax, dword ptr [rip+physical_h]
-    mov qword ptr [rsp+32], rax
-    mov rax, qword ptr [rip+backdc]
-    mov qword ptr [rsp+40], rax
-    mov rax, 0
-    mov qword ptr [rsp+48], rax
-    mov rax, 0
-    mov qword ptr [rsp+56], rax
-    mov rax, 0x00cc0020
-    mov qword ptr [rsp+64], rax
-    call BitBlt
-    # INVOKE SelectObject | Q:backdc | Q:oldbmp
-    mov rcx, qword ptr [rip+backdc]
-    mov rdx, qword ptr [rip+oldbmp]
-    call SelectObject
-clean_frame:
-    cmp qword ptr [rip+backbmp],0
-    je clean_dc
-    # INVOKE DeleteObject | Q:backbmp
-    mov rcx, qword ptr [rip+backbmp]
-    call DeleteObject
-clean_dc:
-    cmp qword ptr [rip+backdc],0
-    je paint_done
-    # INVOKE DeleteDC | Q:backdc
-    mov rcx, qword ptr [rip+backdc]
-    call DeleteDC
-paint_done:
+    cmp dword ptr [rip+winw],1020
+    jl 1f
+    call render_self_footer
+1:
+    call end_frame_draw
+    # Re-hit-test raw pointer after layout/DPI changes, even without mouse motion.
+    cmp dword ptr [rip+mouse_present],0
+    je base_no_mouse
+    mov ecx,[rip+mouse_raw_x]
+    mov edx,[rip+mouse_raw_y]
+    call inspect_mouse
+    jmp base_draw_done
+base_no_mouse:
+    mov dword ptr [rip+inspect_x],-1
+    mov dword ptr [rip+inspect_y],-1
+base_draw_done:
 leave
 enter render_header
     # INVOKE rect | 20 | 18 | 8 | 48 | LIME
@@ -657,11 +759,22 @@ scale_round:
     jne panel_ticks_done
     call panel_percent_ticks
 panel_ticks_done:
+    mov qword ptr [rip+inspect_pair_ptr],0
+    mov dword ptr [rip+inspect_enabled],0
+    cmp dword ptr [rip+metric2],-1
+    je 1f
+    movsxd rax,dword ptr [rip+metric2]
+    imul rax,480
+    lea rdx,[rip+render_history]
+    add rax,rdx
+    mov [rip+inspect_pair_ptr],rax
+1:  mov dword ptr [rip+inspect_enabled],1
     mov dword ptr [rip+area_enabled],1
     # INVOKE graph_series | D:metric1 | D:color1
     mov ecx, dword ptr [rip+metric1]
     mov edx, dword ptr [rip+color1]
     call graph_series
+    mov qword ptr [rip+inspect_pair_ptr],0
     cmp dword ptr [rip+metric2],-1
     je graph_footer
     mov dword ptr [rip+area_enabled],0
@@ -893,6 +1006,8 @@ series_delete_pen:
     jz series_end
     call DeleteObject
 series_end:
+    mov rcx,[rsp+96]
+    call graph_inspector
 leave
 # Secondary context without mixing units on a graph.
 enter render_extra

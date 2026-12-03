@@ -173,6 +173,8 @@ enter nav_build
     jl nav_no_bat
     inc r9d
 nav_no_bat:
+    mov dword ptr [r8+r9*4],-5
+    inc r9d
     mov dword ptr [rsp+96],4
 nav_kind:
     xor ecx,ecx
@@ -283,6 +285,8 @@ enter explorer_key
     je nav_home
     cmp ecx,'1'
     je nav_cpu_key
+    cmp ecx,'S'
+    je nav_sensor_key
     cmp ecx,0x26
     je nav_up
     cmp ecx,0x28
@@ -318,6 +322,12 @@ nav_key_found:
     jmp nav_key_select
 nav_home:
     xor ecx,ecx
+    jmp nav_key_select
+nav_sensor_key:
+    mov ecx,3
+    cmp dword ptr [rip+render_values+24],0
+    jl nav_key_select
+    inc ecx
     jmp nav_key_select
 nav_cpu_key:
     mov ecx,1
@@ -480,6 +490,7 @@ nav_click_done:
 leave
 # Renders sidebar and selected page, no alternate layout.
 enter render_explorer
+    mov dword ptr [rip+inspect_region_count],0
     call nav_build
     call render_nav
     mov eax,[rip+nav_selected]
@@ -491,7 +502,12 @@ enter render_explorer
     je shell_ram
     cmp eax,-4
     je shell_power
+    cmp eax,-5
+    je shell_sensors
     call render_device
+    jmp shell_done
+shell_sensors:
+    call render_sensor_page
     jmp shell_done
 shell_overview:
     call render_overview
@@ -567,6 +583,10 @@ nav_draw_loop:
     mov r8d,[rip+render_values+24]
     cmp eax,-4
     je nav_row_pct
+    lea rdx,[rip+nav_sensors]
+    mov ecx,YELLOW
+    cmp eax,-5
+    je nav_row_meta
     imul rax,REG_SIZE
     lea rdx,[rip+render_registry_records]
     add rdx,rax
@@ -624,6 +644,8 @@ nav_row_meta:
     mov qword ptr [rsp+32],29
     call text_clipped
     cmp dword ptr [rip+nav_id],-1
+    je nav_row_next
+    cmp dword ptr [rip+nav_id],-5
     je nav_row_next
     mov eax,[rip+nav_value]
     mov edx,[rip+rateflag]
@@ -862,7 +884,12 @@ enter render_cpu
     ja cpu_chart_size
     sub eax,40
 cpu_chart_size:
-    mov [rip+explorer_height],eax
+    cmp dword ptr [rip+winw],1450
+    jb 1f
+    mov ecx,340
+    cmp eax,ecx
+    cmovg eax,ecx
+1:  mov [rip+explorer_height],eax
     mov dword ptr [rip+explorer_y],242
     mov dword ptr [rip+explorer_category],1
     mov dword ptr [rip+explorer_channel],0
@@ -874,6 +901,9 @@ cpu_chart_size:
     lea rdx,[rip+render_registry_records]
     add rax,rdx
     mov [rip+explorer_record],rax
+    mov dword ptr [rip+plot_x],300
+    mov eax,[rip+nav_w]
+    mov [rip+plot_w],eax
     call render_explorer_plot
     F small
     mov rax,[rip+explorer_record]
@@ -1103,28 +1133,61 @@ dev_state:
     call wsprintfA
     T 530,160,axisbuf,WHITE
 dev_plots:
+    call render_device_summary
     mov dword ptr [rip+explorer_channel],0
-    mov dword ptr [rip+explorer_y],188
-    mov eax,[rip+winh]
-    sub eax,252
+    mov dword ptr [rip+explorer_y],268
+    cmp dword ptr [rip+explorer_category],4
+    jne 1f
+    cmp dword ptr [rip+engine_columns],3
+    jne 1f
+    mov dword ptr [rip+explorer_y],288
+1:  mov dword ptr [rip+plot_x],300
+    mov eax,[rip+nav_w]
+    mov [rip+plot_w],eax
+    mov dword ptr [rip+plot_split],0
+    # Wide views compare both traces on the same horizontal time axis.
+    cmp dword ptr [rip+winw],1450
+    jb dev_stack
+    mov dword ptr [rip+plot_split],1
+    sub eax,12
     shr eax,1
-    sub eax,6
+    mov [rip+plot_w],eax
+    mov eax,[rip+winh]
+    sub eax,[rip+explorer_y]
+    sub eax,48
+    jmp dev_height
+ dev_stack:
+    mov eax,[rip+winh]
+    sub eax,[rip+explorer_y]
+    sub eax,60
+    shr eax,1
+ dev_height:
     mov [rip+explorer_height],eax
     call render_explorer_plot
     mov dword ptr [rip+explorer_channel],1
+    cmp dword ptr [rip+plot_split],0
+    je dev_second_stack
+    mov eax,[rip+plot_w]
+    add eax,12
+    add [rip+plot_x],eax
+    jmp dev_second
+ dev_second_stack:
     mov eax,[rip+explorer_height]
     add eax,12
     add [rip+explorer_y],eax
+ dev_second:
     call render_explorer_plot
 leave
 enter render_explorer_plot
-    mov ecx,300
+    mov qword ptr [rip+inspect_pair_ptr],0
+    mov dword ptr [rip+inspect_enabled],1
+    mov ecx,[rip+plot_x]
     mov edx,[rip+explorer_y]
-    mov r8d,[rip+winw]
-    sub r8d,320
+    mov r8d,[rip+plot_w]
     mov r9d,[rip+explorer_height]
     mov qword ptr [rsp+32],SURFACE
     call rect
+    F small
     mov dword ptr [rip+area_enabled],1
     mov eax,[rip+explorer_category]
     dec eax
@@ -1132,7 +1195,8 @@ enter render_explorer_plot
     add eax,[rip+explorer_channel]
     lea rdx,[rip+explorer_plot_labels]
     mov r8,[rdx+rax*8]
-    mov ecx,312
+    mov ecx,[rip+plot_x]
+    add ecx,12
     mov edx,[rip+explorer_y]
     add edx,10
     mov r9d,[rip+explorer_accent]
@@ -1165,7 +1229,8 @@ exp_plot_format:
     call format_value_raw
     mov rcx,[rip+font_big]
     call select_font
-    mov ecx,312
+    mov ecx,[rip+plot_x]
+    add ecx,12
     mov edx,[rip+explorer_y]
     add edx,28
     lea r8,[rip+valbuf]
@@ -1180,12 +1245,14 @@ exp_plot_format:
     jne 91f
     mov r9d,PURPLE
 91: call draw_text
-    mov dword ptr [rip+gx],414
+    mov eax,[rip+plot_x]
+    add eax,114
+    mov [rip+gx],eax
     mov eax,[rip+explorer_y]
     add eax,84
     mov [rip+gy],eax
-    mov eax,[rip+winw]
-    sub eax,448
+    mov eax,[rip+plot_w]
+    sub eax,128
     mov [rip+gw],eax
     mov eax,[rip+explorer_height]
     sub eax,114
@@ -1201,11 +1268,12 @@ exp_plot_format:
     imul ecx,480
     lea rax,[rax+rcx+112]
     mov [rip+explorer_history],rax
+    call render_plot_stats
     mov dword ptr [rip+scale],100
     cmp dword ptr [rip+rateflag],0
     je exp_plot_grid
     mov dword ptr [rip+scale],64
-    mov rcx,rax
+    mov rcx,[rip+explorer_history]
     call find_scale_ptr
     cmp dword ptr [rip+rateflag],2
     jne exp_plot_round
@@ -1263,7 +1331,8 @@ exp_plot_h:
     xor edx,edx
     call format_value_raw
  detail_axis_draw:
-    mov ecx,312
+    mov ecx,[rip+plot_x]
+    add ecx,12
     mov edx,[rip+grid_y]
     sub edx,7
     lea r8,[rip+valbuf]
@@ -1309,8 +1378,9 @@ plot_line_color:
     lea r8,[rip+exp_time]
     mov r9d,MUTED
     call draw_text
-    mov ecx,[rip+winw]
-    sub ecx,70
+    mov ecx,[rip+plot_x]
+    add ecx,[rip+plot_w]
+    sub ecx,50
     mov edx,[rip+gy]
     add edx,[rip+gh]
     add edx,6
@@ -1399,6 +1469,9 @@ ov_capacity_done:
     mov [rip+scale],r8d
 ov_capacity_scale:
     mov dword ptr [rip+area_enabled],1
+    mov dword ptr [rip+rateflag],2
+    mov qword ptr [rip+inspect_pair_ptr],0
+    mov dword ptr [rip+inspect_enabled],1
     mov ecx,8
     mov edx,PINK
     call graph_series
@@ -1443,72 +1516,150 @@ leave
 
 # CPU metadata rows; never infer SMT capability from model names.
 enter render_topology
+    # Four modular metadata blocks. Same height on compact and wide screens.
+    mov eax,[rip+nav_w]
+    shr eax,2
+    mov [rip+summary_stride],eax
+    mov dword ptr [rip+summary_i],0
+1:  mov eax,[rip+summary_i]
+    imul eax,[rip+summary_stride]
+    add eax,300
+    mov [rip+summary_x],eax
+    mov eax,[rip+summary_stride]
+    sub eax,8
+    R [rip+summary_x],178,eax,58,SURFACE
+    R [rip+summary_x],178,3,58,LIME
+    inc dword ptr [rip+summary_i]
+    cmp dword ptr [rip+summary_i],4
+    jb 1b
     F small
+    T 310,181,topo_core_label,MUTED
     cmp dword ptr [rip+topo_valid],1
-    jne topo_ui_unknown
+    jne topo_tiles_unknown
     lea rcx,[rip+valbuf]
-    lea rdx,[rip+topo_fmt]
+    lea rdx,[rip+topo_pair_fmt]
     mov r8d,[rip+topo_cores]
     mov r9d,[rip+nav_core_total]
-    lea rax,[rip+smt_off]
+    call wsprintfA
+    F medium
+    T 310,197,valbuf,LIME
+    F small
+    lea r8,[rip+topo_smt_inactive]
     cmp dword ptr [rip+topo_smt],0
-    je topo_ui_smt
-    lea rax,[rip+smt_on]
-topo_ui_smt:
-    mov [rsp+32],rax
-    mov eax,[rip+topo_packages]
-    mov [rsp+40],rax
-    call wsprintfA
-    T 312,179,valbuf,WHITE
+    je 2f
+    lea r8,[rip+topo_smt_active]
+2:  mov ecx,310
+    mov edx,219
+    mov r9d,MUTED
+    call draw_text
+    # Cache block, each level in its own row.
+    mov eax,[rip+summary_stride]
+    add eax,310
+    mov [rip+summary_x],eax
+    mov dword ptr [rip+summary_i],0
+3:  mov ecx,[rip+summary_i]
+    lea rax,[rip+topo_cache_kib]
+    mov eax,[rax+rcx*4]
+    test eax,eax
+    jz topo_cache_na
+    lea rdx,[rip+topo_cache_line]
     lea rcx,[rip+valbuf]
-    lea rdx,[rip+topo_cache_fmt]
-    mov r8d,[rip+topo_cache_kib]
-    mov r9d,[rip+topo_cache_kib+4]
-    mov eax,[rip+topo_cache_kib+8]
-    mov [rsp+32],rax
+    mov r8d,[rip+summary_i]
+    inc r8d
+    mov r9d,eax
     call wsprintfA
-    T 312,199,valbuf,MUTED
+    jmp topo_cache_draw
+topo_cache_na:
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_cache_na_line]
+    mov r8d,[rip+summary_i]
+    inc r8d
+    call wsprintfA
+topo_cache_draw:
+    mov edx,[rip+summary_i]
+    imul edx,17
+    add edx,182
+    T [rip+summary_x],edx,valbuf,WHITE
+    inc dword ptr [rip+summary_i]
+    cmp dword ptr [rip+summary_i],3
+    jb 3b
+    mov eax,[rip+summary_stride]
+    imul eax,2
+    add eax,310
+    mov [rip+summary_x],eax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_socket_line]
+    mov r8d,[rip+topo_packages]
+    call wsprintfA
+    T [rip+summary_x],182,valbuf,WHITE
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_numa_line]
+    mov r8d,[rip+topo_numa_count]
+    call wsprintfA
+    T [rip+summary_x],199,valbuf,WHITE
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_group_line]
+    mov r8d,[rip+topo_groups]
+    call wsprintfA
+    T [rip+summary_x],216,valbuf,WHITE
+    jmp topo_tiles_clock
+topo_tiles_unknown:
+    T 310,201,topo_unknown_short,MUTED
+    mov eax,[rip+summary_stride]
+    add eax,310
+    T eax,182,topo_unknown_short,MUTED
+    mov eax,[rip+summary_stride]
+    imul eax,2
+    add eax,310
+    T eax,182,topo_unknown_short,MUTED
+topo_tiles_clock:
+    mov eax,[rip+summary_stride]
+    imul eax,3
+    add eax,310
+    mov [rip+summary_x],eax
+    T [rip+summary_x],181,topo_clock_label,MUTED
+    mov eax,[rip+render_cpu_mhz]
+    test eax,eax
+    jle topo_clock_na
+    mov r8d,eax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_clock_line]
+    call wsprintfA
+    F medium
+    T [rip+summary_x],197,valbuf,LIME
+    jmp topo_clock_max
+topo_clock_na:
+    T [rip+summary_x],199,topo_freq_na,MUTED
+topo_clock_max:
+    F small
+    mov eax,[rip+render_cpu_max_mhz]
+    test eax,eax
+    jle topo_clock_max_na
+    mov r8d,eax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+topo_clock_max_line]
+    call wsprintfA
+    T [rip+summary_x],219,valbuf,MUTED
+    jmp topo_clock_done
+topo_clock_max_na:
+    T [rip+summary_x],219,topo_clock_max_na_text,MUTED
+topo_clock_done:
+    # Uptime is separate from topology, keep alongside counters.
     mov eax,[rip+render_uptime_min]
     test eax,eax
-    js topo_ui_no_uptime
+    js 4f
     xor edx,edx
     mov ecx,60
     div ecx
-    mov [rsp+32],rax
-    lea rdx,[rip+topo_numa_uptime_fmt]
-    jmp topo_ui_numa
- topo_ui_no_uptime:
-    lea rdx,[rip+topo_numa_fmt]
- topo_ui_numa:
+    mov r8d,eax
+    mov r9d,edx
     lea rcx,[rip+valbuf]
-    mov r8d,[rip+topo_numa_count]
-    mov r9d,[rip+topo_groups]
+    lea rdx,[rip+topo_up_line]
     call wsprintfA
-    T 312,219,valbuf,MUTED
-    jmp topo_ui_frequency
- topo_ui_unknown:
-    T 312,179,topo_unknown,MUTED
- topo_ui_frequency:
-    cmp dword ptr [rip+render_cpu_mhz],0
-    jle topo_ui_freq_na
-    lea rcx,[rip+valbuf]
-    lea rdx,[rip+topo_freq_fmt]
-    mov r8d,[rip+render_cpu_mhz]
-    mov r9d,[rip+render_cpu_max_mhz]
-    cmp r9d,0
-    jle topo_ui_freq_only
-    call wsprintfA
-    jmp topo_ui_freq_draw
- topo_ui_freq_only:
-    lea rdx,[rip+topo_freq_only_fmt]
-    call wsprintfA
- topo_ui_freq_draw:
-    T 610,219,valbuf,LIME
-    jmp topo_ui_done
- topo_ui_freq_na:
-    T 610,219,topo_freq_na,MUTED
- topo_ui_done:
-leave
+    mov ecx,[rip+winw]
+    sub ecx,220
+    T ecx,159,valbuf,MUTED
+4:  leave
 
 # Dedicated memory page: chart, capacity bar, and six measured metrics.
 enter render_memory_page
@@ -1523,7 +1674,12 @@ enter render_memory_page
     mov eax,[rip+winh]
     sub eax,144
     shr eax,1
-    mov [rip+cardh],eax
+    cmp dword ptr [rip+winw],1450
+    jb 1f
+    mov ecx,360
+    cmp eax,ecx
+    cmovg eax,ecx
+1:  mov [rip+cardh],eax
     add eax,108
     mov [rip+mem_page_y],eax
     call render_panel
@@ -1568,28 +1724,45 @@ enter render_memory_page
     add edx,30
     T 312,edx,nav_no_data,MUTED
  mem_tiles:
-    mov eax,[rip+mem_page_w]
-    sub eax,36
-    shr eax,1
+    mov dword ptr [rip+mem_columns],2
+    mov dword ptr [rip+mem_rows],3
+    cmp dword ptr [rip+winw],1450
+    jb 1f
+    mov dword ptr [rip+mem_columns],3
+    mov dword ptr [rip+mem_rows],2
+1:  mov eax,[rip+mem_page_w]
+    sub eax,12
+    xor edx,edx
+    div dword ptr [rip+mem_columns]
+    sub eax,12
     mov [rip+mem_tile_w],eax
+    mov eax,[rip+winh]
+    sub eax,[rip+mem_page_y]
+    sub eax,126
+    xor edx,edx
+    div dword ptr [rip+mem_rows]
+    sub eax,8
+    mov ecx,104
+    cmp eax,ecx
+    cmova eax,ecx
+    mov [rip+mem_tile_h],eax
     mov dword ptr [rip+mem_tile_i],0
  mem_tile_loop:
     mov eax,[rip+mem_tile_i]
-    mov ecx,eax
-    and ecx,1
-    imul ecx,[rip+mem_tile_w]
-    test ecx,ecx
-    jz mem_tile_x_ready
+    xor edx,edx
+    div dword ptr [rip+mem_columns]
+    mov ecx,[rip+mem_tile_w]
     add ecx,12
- mem_tile_x_ready:
-    add ecx,312
-    mov [rip+mem_tile_x],ecx
-    shr eax,1
-    imul eax,64
+    imul edx,ecx
+    add edx,312
+    mov [rip+mem_tile_x],edx
+    mov ecx,[rip+mem_tile_h]
+    add ecx,8
+    imul eax,ecx
     add eax,[rip+mem_page_y]
     add eax,78
     mov [rip+mem_tile_y],eax
-    R [rip+mem_tile_x],eax,[rip+mem_tile_w],57,BG
+    R [rip+mem_tile_x],eax,[rip+mem_tile_w],[rip+mem_tile_h],BG
     F small
     mov eax,[rip+mem_tile_i]
     lea rdx,[rip+mem_tile_labels]
@@ -1618,7 +1791,12 @@ enter render_memory_page
  mem_tile_count_na:
     mov dword ptr [rip+valbuf],0x00412f4e
  mem_tile_value:
-    F medium
+    cmp dword ptr [rip+mem_tile_h],82
+    jb 1f
+    F big
+    jmp 2f
+1:  F medium
+2:
     mov ecx,[rip+mem_tile_x]
     add ecx,8
     mov edx,[rip+mem_tile_y]

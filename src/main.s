@@ -2,7 +2,7 @@
 .text
 .equ REG_CAP,128
 .equ REG_SIZE,1216
-.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44
+.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44+12+REG_CAP*32+24
 .equ SNAP_DWORDS,SNAP_BYTES/4
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
@@ -70,6 +70,8 @@ enter start
     test rax,rax
     jz startup_fail
     mov [rip+window],rax
+    call init_background
+    mov rax,[rip+window]
     # Keep system caption buttons and snapping; customize supported DWM attributes.
     mov dword ptr [rsp+96],1
     mov rcx,rax
@@ -133,7 +135,17 @@ enter wndproc
     mov [rsp+104],rdx
     mov [rsp+112],r8
     mov [rsp+120],r9
-    cmp edx,1
+    cmp edx,0x312
+    je wm_hotkey
+    cmp edx,0x8001
+    je wm_tray
+    cmp edx,0x8002
+    je wm_restore_main
+    cmp edx,[rip+taskbar_message]
+    jne 1f
+    test edx,edx
+    jnz wm_taskbar
+1:  cmp edx,1
     je wm_create
     cmp edx,2
     je wm_destroy
@@ -147,6 +159,10 @@ enter wndproc
     je wm_minmax
     cmp edx,0x100
     je wm_key
+    cmp edx,0x200
+    je wm_move
+    cmp edx,0x2a3
+    je wm_leave
     cmp edx,0x201
     je wm_click
     cmp edx,0x02e0
@@ -187,11 +203,73 @@ wm_timer:
     call refresh_snapshot
     test eax,eax
     jz wp_zero
-    # INVOKE InvalidateRect | L:96 | 0 | 0
-    mov rcx, qword ptr [rsp+96]
-    mov rdx, 0
-    mov r8, 0
+    mov dword ptr [rip+frame_valid],0
+    cmp dword ptr [rip+hud_visible],0
+    je timer_main
+    mov rcx,[rip+hud_window]
+    xor edx,edx
+    xor r8d,r8d
     call InvalidateRect
+timer_main:
+    mov rcx,[rsp+96]
+    call IsWindowVisible
+    test eax,eax
+    jz wp_zero
+    mov rcx,[rsp+96]
+    call IsIconic
+    test eax,eax
+    jnz wp_zero
+    jmp key_redraw
+wm_hotkey:
+    mov ecx,[rsp+112]
+    call background_command
+    jmp wp_zero
+wm_tray:
+    cmp dword ptr [rsp+120],0x205
+    je tray_context
+    cmp dword ptr [rsp+120],0x203
+    je wm_restore_main
+    jmp wp_zero
+tray_context:
+    call tray_menu
+    jmp wp_zero
+wm_restore_main:
+    call show_main
+    jmp wp_zero
+wm_taskbar:
+    call tray_add
+    cmp dword ptr [rip+tray_ready],0
+    jne wp_zero
+    call show_main
+    jmp wp_zero
+wm_move:
+    # Track leave once per entry. 24-byte TRACKMOUSEEVENT (Win64).
+    cmp dword ptr [rip+mouse_tracking],0
+    jne mouse_coords
+    mov dword ptr [rsp+32],24
+    mov dword ptr [rsp+36],2
+    mov rax,[rsp+96]
+    mov [rsp+40],rax
+    mov dword ptr [rsp+48],0
+    lea rcx,[rsp+32]
+    call TrackMouseEvent
+    mov [rip+mouse_tracking],eax
+mouse_coords:
+    mov eax,[rsp+120]
+    movsx ecx,ax
+    sar eax,16
+    mov edx,eax
+    call inspect_mouse
+    test eax,eax
+    jnz hover_redraw
+    jmp wp_zero
+wm_leave:
+    mov dword ptr [rip+mouse_tracking],0
+    mov ecx,-1
+    mov edx,-1
+    call inspect_mouse
+    test eax,eax
+    jnz hover_redraw
     jmp wp_zero
 wm_dpi:
     mov rax,[rsp+120]
@@ -237,6 +315,10 @@ wm_click:
     jnz key_redraw
     jmp wp_zero
 wm_key:
+    cmp qword ptr [rsp+112],'D'
+    je local_disk_sensor
+    cmp qword ptr [rsp+112],'O'
+    je local_hud
     cmp qword ptr [rsp+112],32
     je key_pause
     mov ecx,[rsp+112]
@@ -244,13 +326,31 @@ wm_key:
     test eax,eax
     jnz key_redraw
     jmp wp_zero
+local_disk_sensor:
+    bt qword ptr [rsp+120],30
+    jc wp_zero
+    lock xor dword ptr [rip+disk_sensor_on],1
+    jmp key_redraw
+local_hud:
+    bt qword ptr [rsp+120],30
+    jc wp_zero
+    call toggle_hud
+    jmp wp_zero
 key_pause:
     # Ignore auto-repeat.
     bt qword ptr [rsp+120],30
     jc wp_zero
     xor dword ptr [rip+paused],1
     lock inc dword ptr [rip+pause_generation]
+    cmp dword ptr [rip+hud_visible],0
+    je key_redraw
+    mov rcx,[rip+hud_window]
+    xor edx,edx
+    xor r8d,r8d
+    call InvalidateRect
 key_redraw:
+    mov dword ptr [rip+frame_valid],0
+hover_redraw:
     # INVOKE InvalidateRect | L:96 | 0 | 0
     mov rcx, qword ptr [rsp+96]
     mov rdx, 0
@@ -284,11 +384,13 @@ wm_minmax:
     mov dword ptr [rax+28],700
     jmp wp_zero
 wm_destroy:
+    call cleanup_background
     # INVOKE KillTimer | L:96 | 1
     mov rcx, qword ptr [rsp+96]
     mov rdx, 1
     call KillTimer
     call stop_worker
+    call free_frame_buffers
     call free_fonts
     # INVOKE PostQuitMessage | 0
     mov rcx, 0
@@ -301,7 +403,12 @@ leave
 .include "registry.inc"
 .include "hardware.inc"
 .include "topology.inc"
+.include "instrument.inc"
 .include "worker.inc"
 .include "ui.inc"
 .include "explorer.inc"
+.include "inspection.inc"
+.include "sensors.inc"
+.include "sensor_ui.inc"
+.include "background.inc"
 .include "data.inc"

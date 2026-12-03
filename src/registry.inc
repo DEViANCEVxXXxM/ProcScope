@@ -219,8 +219,14 @@ reg_engine_loop:
     div ecx
     mov rdx,[rsp+104]
     cmp eax,[rdx+4]
-    jle reg_engine_next
+    jle 1f
     mov [rdx+4],eax
+1:  mov r8d,eax
+    mov rcx,rdx
+    mov edx,[rsp+96]
+    lea rax,[rip+gpu_keys]
+    mov rdx,[rax+rdx*8]
+    call instrument_gpu_engine
 reg_engine_next:
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],4096
@@ -367,6 +373,10 @@ reg_net_desc_char:
 reg_net_desc_end:
     mov byte ptr [rax+1104+rcx],0
 reg_net_status:
+    mov rcx,rax
+    call instrument_network
+    mov rax,[rsp+120]
+    mov rdx,[rsp+104]
     cmp dword ptr [rdx+1156],1
     jne reg_net_off
     mov rcx,[rax+1088]

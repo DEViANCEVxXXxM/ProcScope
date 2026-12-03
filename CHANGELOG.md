@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.0 — Sensor & Background Preview
+
+- Optional System32 NVML provider; independently labeled NVIDIA index 0 temperature, power, graphics/memory clocks and fan percentage.
+- Opt-in storage temperature via read-only documented IOCTL, with validated descriptor and bounded caching.
+- Unified Sensors page and temperature on individual disk detail pages.
+- Tray controls, global shortcuts, hidden dashboard lifecycle, independent non-activating click-through hardware HUD with four presets, four corners, three opacity modes. No FPS or game injection.
+- Skip telemetry-triggered dashboard invalidation while hidden/minimized. Retain event-driven inspector and cached main frame.
+- Extended MS ABI mocks for vendor API failures, storage bounds, opt-in cache, HUD lifecycle and tray fallback. Live Windows validation remains pending.
+
+## 0.5.1 — Responsive Inspector
+
+- Replaced 250 ms pointer polling with WM_MOUSEMOVE/WM_MOUSELEAVE; retained the independent snapshot timer.
+- Cached the base frame and reused GDI surfaces; hover-only painting composites the inspector over the cached scene.
+- Crosshair follows logical pointer X instead of jumping between samples; sample lookup remains nearest-neighbor. Fixed registration of paired overview I/O graph inspectors.
+- Added mock tests for repeated hover without rebuilding or reallocating the frame, DPI, resize, cleanup and allocation failure. Real Windows latency/FPS and memory overhead remain unmeasured.
+
+## 0.5.0 — Instrumentation Engine
+
+- Introduced mouse history inspection (crosshair and closest sample, both channels on paired overview plots) and gap-aware min/mean/peak calculations. Detail device plots show statistics even without hover.
+- Added per-disk transfers/sec, average latency and active time; per-NIC link speeds, cumulative byte counts, errors and discards.
+- Classified GPU engine types from existing PDH samples; use busiest observed engine per class, never sum independent engines.
+- Added self CPU utilization (normalized to all active logical CPUs), working set and private commit in the footer.
+- Reworked CPU topology into four blocks, adaptive memory tiles, side-by-side wide device charts, and denser detail instrumentation.
+- Extended ABI mocks for new providers, missing data, ring statistics, paired hover, GPU classes and compact/wide UI. Windows v0.5.0 runtime not yet executed.
+
 ## 0.4.0 — CPU topology & hardware detail
 
 - Added documented startup topology parsing (cores, SMT activity, sockets, NUMA, groups, L1/L2/L3 aggregate sizes); reported clock, uptime and additional RAM/system statistics from system APIs.
