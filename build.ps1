@@ -27,5 +27,5 @@ Get-ChildItem imports/*.def | ForEach-Object {
     Run-Tool 'lld-link' @('/lib',"/def:$($_.FullName)",'/machine:x64',"/out:$lib")
     $libs += $lib
 }
-Run-Tool 'lld-link' (@('/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/highentropyva','/out:ProcScope.exe','build/main.obj') + $libs)
+Run-Tool 'lld-link' (@('/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/highentropyva','/out:ProcScope.exe','build/main.obj','resources/ProcScope.res') + $libs)
 Get-Item ProcScope.exe | Select-Object Name,Length

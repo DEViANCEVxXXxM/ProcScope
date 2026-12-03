@@ -175,6 +175,8 @@ enter nav_build
 nav_no_bat:
     mov dword ptr [r8+r9*4],-5
     inc r9d
+    mov dword ptr [r8+r9*4],-6
+    inc r9d
     mov dword ptr [rsp+96],4
 nav_kind:
     xor ecx,ecx
@@ -271,7 +273,12 @@ nav_sel_hi:
     lea rax,[rip+nav_ids]
     mov eax,[rax+rcx*4]
     mov [rip+nav_selected],eax
-    mov dword ptr [rip+nav_thread_id],-1
+    cmp eax,-6
+    jne 1f
+    cmp dword ptr [rip+hud_visible],0
+    jne 1f
+    call hud_monitor
+1:  mov dword ptr [rip+nav_thread_id],-1
     call nav_build
     mov eax,1
 leave
@@ -285,6 +292,8 @@ enter explorer_key
     je nav_home
     cmp ecx,'1'
     je nav_cpu_key
+    cmp ecx,'H'
+    je nav_studio_key
     cmp ecx,'S'
     je nav_sensor_key
     cmp ecx,0x26
@@ -322,6 +331,12 @@ nav_key_found:
     jmp nav_key_select
 nav_home:
     xor ecx,ecx
+    jmp nav_key_select
+nav_studio_key:
+    mov ecx,4
+    cmp dword ptr [rip+render_values+24],0
+    jl nav_key_select
+    inc ecx
     jmp nav_key_select
 nav_sensor_key:
     mov ecx,3
@@ -378,6 +393,35 @@ enter explorer_click
     call nav_select
     jmp nav_click_done
 nav_click_matrix:
+    # Explicit navigation to independent sensor source from GPU detail header.
+    mov eax,[rip+nav_selected]
+    test eax,eax
+    js 2f
+    cmp eax,[rip+render_registry_count]
+    jae 2f
+    imul eax,REG_SIZE
+    lea r8,[rip+render_registry_records]
+    cmp dword ptr [r8+rax],4
+    jne 2f
+    cmp edx,96
+    jb 2f
+    cmp edx,130
+    jae 2f
+    mov eax,[rip+winw]
+    sub eax,164
+    cmp ecx,eax
+    jb 2f
+    add eax,144
+    cmp ecx,eax
+    jae 2f
+    mov ecx,'S'
+    call explorer_key
+    jmp nav_click_done
+2:  cmp dword ptr [rip+nav_selected],-6
+    jne 1f
+    call studio_click
+    jmp nav_click_done
+1:
     cmp dword ptr [rip+nav_selected],-1
     je nav_click_overview
     cmp dword ptr [rip+nav_selected],-2
@@ -502,9 +546,14 @@ enter render_explorer
     je shell_ram
     cmp eax,-4
     je shell_power
+    cmp eax,-6
+    je shell_studio
     cmp eax,-5
     je shell_sensors
     call render_device
+    jmp shell_done
+shell_studio:
+    call render_studio
     jmp shell_done
 shell_sensors:
     call render_sensor_page
@@ -587,6 +636,10 @@ nav_draw_loop:
     mov ecx,YELLOW
     cmp eax,-5
     je nav_row_meta
+    lea rdx,[rip+nav_studio]
+    mov ecx,WHITE
+    cmp eax,-6
+    je nav_row_meta
     imul rax,REG_SIZE
     lea rdx,[rip+render_registry_records]
     add rdx,rax
@@ -646,6 +699,8 @@ nav_row_meta:
     cmp dword ptr [rip+nav_id],-1
     je nav_row_next
     cmp dword ptr [rip+nav_id],-5
+    je nav_row_next
+    cmp dword ptr [rip+nav_id],-6
     je nav_row_next
     mov eax,[rip+nav_value]
     mov edx,[rip+rateflag]
@@ -1091,7 +1146,16 @@ enter render_device
     mov edx,102
     mov r9d,INK
     call draw_text
+    cmp dword ptr [rip+explorer_category],4
+    jne 1f
+    mov eax,[rip+winw]
+    sub eax,164
+    R eax,98,142,30,SURFACE
     F small
+    mov ecx,[rip+winw]
+    sub ecx,154
+    T ecx,105,gpu_sensor_link,PINK
+1:  F small
     mov rax,[rip+explorer_record]
     lea r8,[rax+1104]
     mov ecx,312

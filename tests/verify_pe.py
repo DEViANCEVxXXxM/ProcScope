@@ -24,6 +24,7 @@ require(u16(o+68) == 2, 'Windows GUI subsystem')
 require(u16(o+70) & 0x160 == 0x160, 'ASLR, high-entropy VA and NX flags')
 require(u32(o+108) >= 16, 'data directories')
 require(u32(o+112+14*8) == 0, 'no CLR header')
+require(u32(o+112+2*8) != 0 and u32(o+116+2*8) > 0, 'native icon resources present')
 sections = o+u16(p+20)
 
 def offset(rva):
@@ -45,6 +46,11 @@ for i in range(size//20):
     imports.add(b[name:b.index(b'\0', name)].decode('ascii').lower())
 else:
     raise SystemExit('FAIL: unterminated import table')
-expected = {'kernel32.dll', 'user32.dll', 'gdi32.dll', 'pdh.dll', 'iphlpapi.dll', 'dwmapi.dll', 'dxgi.dll', 'powrprof.dll', 'shell32.dll'}
+expected = {'kernel32.dll', 'user32.dll', 'gdi32.dll', 'pdh.dll', 'iphlpapi.dll', 'dwmapi.dll', 'dxgi.dll', 'powrprof.dll', 'shell32.dll', 'advapi32.dll'}
 require(imports == expected, f'unexpected import set: {imports}')
+# Inspect root resource entries, require RT_ICON (3) and RT_GROUP_ICON (14).
+resource_root=offset(u32(o+112+2*8))
+count=u16(resource_root+12)+u16(resource_root+14)
+types={u32(resource_root+16+i*8) for i in range(count)}
+require({3,14} <= types, 'icon resource types')
 print(f'PASS: PE32+ AMD64 GUI, ASLR/NX, no CLR, expected imports; {len(b)} bytes')

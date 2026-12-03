@@ -1,4 +1,4 @@
-# Windows validation — v0.6.0
+# Windows validation — v0.7.0
 
 Run as a normal non-elevated user. Use the bundled EXE or build locally. Record Windows version, screen resolution, DPI, hardware and driver. Linux mock tests are not live Windows validation.
 
@@ -33,7 +33,17 @@ Run as a normal non-elevated user. Use the bundled EXE or build locally. Record 
 
 - [ ] Launch as non-admin. Press S. On RTX 3090 compare NVML #0 temperature, power, graphics/memory clock and fan target with NVIDIA tools. On systems without NVML, ensure N/A and uninterrupted existing metrics. No FPS data is expected.
 - [ ] Disk temperature initially N/A. Press D; check Sensors status and individual NVMe/SSD/HDD pages. Compare to a known tool and accept N/A on unsupported devices. Disable with D and confirm N/A; test pause/resume. Avoid polling disks that must stay asleep.
-- [ ] Open tray menu; test show/hide, double-click restore, HUD toggle, presets, corners, opacity, exit. Test global shortcut conflicts via tray alternatives. Closing main window must terminate process, not hide it. Restart Explorer and verify icon recovery or dashboard restored.
+- [ ] Open tray menu; test show/hide, double-click restore, HUD toggle, presets, corners, opacity, exit. Test global shortcut conflicts via tray alternatives. Closing main window must terminate process by default; test opt-in close-to-tray separately. Restart Explorer and verify icon recovery or dashboard restored.
 - [ ] HUD disabled at launch. Enable via Ctrl+Shift+O while a window/game is foreground. It should not steal focus or intercept clicks. Test all four presets and three opacity modes including background color-key. Test secondary monitor including negative coordinates. Toggle off/on to move between monitors.
 - [ ] Test in windowed/borderless game, compare actual FPS/1% low with overlay off/on using an independent frame measuring tool. Exclusive fullscreen and anti-cheat compatibility are not guaranteed. No injection or game modifications should be present.
 - [ ] Compare self CPU/WS/private commit with dashboard shown, hidden and HUD visible. Check no repeated rendering of hidden main window, mouse inspector at 240 Hz and GDI resource cleanup. Actual frame latency and GPU overhead have not been measured.
+
+## Overlay Studio (0.7.0)
+
+- [ ] Press H. Switch presets and toggle each metric; at least one remains enabled. Compare preview and actual HUD content and typography. Advanced/Full mini-charts reflect actual CPU/GPU history.
+- [ ] Cycle scale 75–200%, alpha and corner. Click map at each corner and center, change monitor and offsets; check clamping, negative display coordinates, resolution changes and 100/125/150/200% monitor DPI. Preview remains logical 100%; check real HUD manually.
+- [ ] Save, exit, restart. Settings should persist but HUD must be off. Reset, save, restart. Test a denied registry write and ensure failure is explicit.
+- [ ] Enable close-to-tray, close window, restore through tray and exit via menu. If tray is unavailable ensure exit remains possible. Check native app/tray icon.
+- [ ] Compare working set/private commit with dashboard and HUD, then HUD only, then both hidden; wait for next valid self sample. Compare GDI object counts after repeated hide/restore and minimize/restore. Windows may retain memory; no target is guaranteed.
+- [ ] Compare GPU temperature and power history with NVIDIA tools. Pause/resume must break the traces. GPU page link opens Sensors; NVML #0 is not mapped to selected DXGI GPU.
+- [ ] Test 240 Hz inspector responsiveness and game performance using external measurement; no measured FPS/latency claims for this release.

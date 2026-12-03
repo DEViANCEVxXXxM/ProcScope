@@ -164,7 +164,7 @@ static void test_explorer(void){
  for(int category=2;category<=4;category++){CHECK(explorer_key('0'+category));inspect_x=600;inspect_y=380;render_explorer();CHECK(nav_selected>=0&&explorer_category==category);}
  inspect_x=inspect_y=-1;winw=1800;winh=1000;CHECK(explorer_key('0'));inspect_x=1400;inspect_y=540;render_explorer();inspect_x=inspect_y=-1;for(int category=2;category<=4;category++){CHECK(explorer_key('0'+category));inspect_x=650;inspect_y=450;render_explorer();inspect_x=1350;render_explorer();}inspect_x=inspect_y=-1;winw=1020;winh=750;
  CHECK(explorer_click(25,126)&&nav_selected==-1);render_explorer();CHECK(explorer_click(25,210)&&nav_selected==-3);render_explorer();CHECK(explorer_key(0x22));render_explorer();CHECK(nav_pos<nav_count);CHECK(explorer_key(0x21));render_explorer();CHECK(explorer_key('0')&&nav_selected==-1);
- CHECK(explorer_key('S')&&nav_selected==-5);render_explorer();CHECK(explorer_key('0'));
+ CHECK(explorer_key('S')&&nav_selected==-5);render_explorer();CHECK(explorer_key('H')&&nav_selected==-6);render_explorer();CHECK(explorer_key('0'));
  CHECK(paint_rects>100&&paint_texts>100);puts("PASS: unified shell, CPU matrix click, device navigation, minimum geometry, area polygons (GDI mocked)");
 }
 extern void MS paint_dashboard(void),free_frame_buffers(void),draw_inspection(void);
@@ -262,7 +262,8 @@ int main(void){
 }
 /* Optional vendor DLL: deterministic MS ABI callbacks. */
 extern void MS init_sensors(void),shutdown_sensors(void),sample_sensors(void);
-extern int32_t sensor_values[6];
+extern int32_t sensor_values[6],sensor_history[2][120];
+extern void MS publish_sample(void);
 extern int MS parse_disk_temperature(void*,unsigned),query_disk_temperature(const char*);
 static int nvml_present,nvml_init_fail,nvml_temp_fail,nvml_missing_fan,nvml_shutdowns,nvml_frees;
 static int MS nv_init(void){return nvml_init_fail;}
@@ -280,7 +281,7 @@ static void test_new_sensors(void){
  init_sensors();sample_sensors();for(int i=0;i<6;i++)CHECK(sensor_values[i]==-1);shutdown_sensors();
  nvml_present=1;nvml_init_fail=1;init_sensors();sample_sensors();CHECK(sensor_values[0]==-1&&nvml_frees==1);nvml_init_fail=0;
  nvml_missing_fan=1;init_sensors();sample_sensors();CHECK(sensor_values[0]==1&&sensor_values[1]==69&&sensor_values[2]==315000&&sensor_values[3]==1815&&sensor_values[4]==9751&&sensor_values[5]==-1);
- nvml_temp_fail=1;sample_sensors();CHECK(sensor_values[1]==-1&&sensor_values[2]==315000);shutdown_sensors();CHECK(nvml_shutdowns==1&&nvml_frees==2);nvml_present=0;
+ nvml_temp_fail=1;sample_sensors();CHECK(sensor_values[1]==-1&&sensor_values[2]==315000);unsigned saved_slot=next_slot,saved_count=sample_count;publish_sample();CHECK(sensor_history[0][saved_slot]==-1&&sensor_history[1][saved_slot]==315);next_slot=saved_slot;sample_count=saved_count;shutdown_sensors();CHECK(nvml_shutdowns==1&&nvml_frees==2);nvml_present=0;
  unsigned char b[64]={0};*(uint32_t*)(b+4)=56;*(uint16_t*)(b+12)=2;*(uint16_t*)(b+24)=1;*(int16_t*)(b+26)=70;*(uint16_t*)(b+40)=0;*(int16_t*)(b+42)=42;
  CHECK(parse_disk_temperature(b,56)==42);CHECK(parse_disk_temperature(b,39)==-1);CHECK(parse_disk_temperature(b,55)==-1);*(int16_t*)(b+42)=-32768;CHECK(parse_disk_temperature(b,56)==-1);*(int16_t*)(b+42)=151;CHECK(parse_disk_temperature(b,56)==-1);*(uint16_t*)(b+12)=99;CHECK(parse_disk_temperature(b,56)==-1);CHECK(query_disk_temperature("_Total")==-1);CHECK(query_disk_temperature("0oops")==-1);CHECK(query_disk_temperature("0 C:")==44);disk_handles=0;
  puts("PASS: optional NVML load/init/partial failure/shutdown; bounded disk temperature descriptor parser");
@@ -291,7 +292,7 @@ extern int32_t hud_visible,hud_preset,hud_alpha,hud_corner,hotkey_mask,tray_read
 extern uintptr_t hud_window,window;
 static int tray_fail,main_visible=1,hud_mock_visible,hotkeys,unregistered,tray_adds,tray_deletes,overlay_destroyed,overlay_h,overlay_x,overlay_y,alpha_flags,alpha_value;
 uint32_t MS RegisterWindowMessageA(const char*n){CHECK(!strcmp(n,"TaskbarCreated"));return 0xc101;}
-void* MS LoadIconA(void*h,uintptr_t i){CHECK(!h&&i==32512);return (void*)2;}
+void* MS LoadIconA(void*h,uintptr_t i){CHECK(i==101||(!h&&i==32512));return (void*)2;}
 int MS Shell_NotifyIconA(unsigned msg,void*data){unsigned char*p=data;CHECK(*(uint32_t*)p==528);if(!msg){++tray_adds;CHECK(*(uint32_t*)(p+16)==1&&*(uint32_t*)(p+24)==0x8001);CHECK(!strcmp((char*)p+40,"ProcScope"));return !tray_fail;}CHECK(msg==2);++tray_deletes;return 1;}
 int MS RegisterHotKey(void*w,int id,unsigned mod,unsigned key){CHECK(w==(void*)11&&id>=1&&id<=5&&mod==0x4006);++hotkeys;return id!=3;}
 int MS UnregisterHotKey(void*w,int id){CHECK(w==(void*)11&&id>=1&&id<=5);++unregistered;return 1;}
@@ -300,10 +301,10 @@ int MS ShowWindow(void*w,int cmd){if(w==(void*)11){main_visible=!!cmd;}else{CHEC
 int MS SetForegroundWindow(void*w){CHECK(w==(void*)11);return 1;}
 void* MS GetForegroundWindow(void){return (void*)99;}
 void* MS MonitorFromWindow(void*w,unsigned flags){CHECK(w==(void*)99&&flags==1);return (void*)3;}
-int MS GetMonitorInfoA(void*m,int*p){CHECK(m==(void*)3&&p[0]==40);p[5]=-1920;p[6]=0;p[7]=0;p[8]=1040;return 1;}
+int MS GetMonitorInfoA(void*m,int*p){CHECK(m==(void*)3&&p[0]==40);p[1]=p[5]=-1920;p[2]=p[6]=0;p[3]=p[7]=0;p[4]=1080;p[8]=1040;return 1;}
 unsigned short MS RegisterClassExA(void*p){CHECK(*(unsigned*)p==80);return 1;}
 void* MS CreateWindowExA(unsigned ex,const char*c,const char*t,unsigned style,int x,int y,int w,int h,void*parent,void*menu,void*instance,void*param){CHECK(ex==0x080800a8&&style==0x80000000&&!parent&&!menu&&!param);return (void*)22;}
-int MS SetWindowPos(void*w,void*after,int x,int y,int width,int height,unsigned flags){CHECK(w==(void*)22&&after==(void*)-1&&width==420&&flags==16);overlay_x=x;overlay_y=y;overlay_h=height;return 1;}
+int MS SetWindowPos(void*w,void*after,int x,int y,int width,int height,unsigned flags){CHECK(w==(void*)22&&after==(void*)-1&&width>=270&&width<=720&&flags==16);overlay_x=x;overlay_y=y;overlay_h=height;return 1;}
 int MS SetLayeredWindowAttributes(void*w,unsigned c,unsigned a,unsigned flags){CHECK(w==(void*)22);alpha_flags=flags;alpha_value=a;return 1;}
 int MS InvalidateRect(void*w,void*r,int erase){CHECK((w==(void*)11||w==(void*)22)&&!r&&!erase);return 1;}
 int MS DestroyWindow(void*w){if(w==(void*)22)++overlay_destroyed;return 1;}
@@ -315,10 +316,23 @@ int MS PostMessageA(void*w,unsigned m,uintptr_t wp,uintptr_t lp){return 1;}
 void* MS BeginPaint(void*w,void*p){return (void*)1;}
 int MS EndPaint(void*w,void*p){return 1;}
 intptr_t MS DefWindowProcA(void*w,unsigned m,uintptr_t wp,uintptr_t lp){return 0;}
+extern int32_t hud_mask,hud_scale,hud_monitor_index,hud_offset_x,hud_offset_y,close_to_tray,studio_status;
+extern uint32_t profile[10];
+extern int MS profile_validate(void*),studio_click(int,int);
+extern void MS profile_load(void),profile_save(void),render_studio(void);
+static unsigned stored[10]; static int has_profile, save_fail;
+int MS RegGetValueA(uintptr_t key,const char *sub,const char *name,unsigned flags,void *type,void *data,unsigned *size){CHECK(key==0xffffffff80000001ULL&&!strcmp(sub,"Software\\ProcScope")&&!strcmp(name,"OverlayProfileV1")&&flags==8&&*size==40);if(!has_profile)return 2;memcpy(data,stored,40);return 0;}
+int MS RegSetKeyValueA(uintptr_t key,const char *sub,const char *name,unsigned type,void *data,unsigned size){CHECK(key==0xffffffff80000001ULL&&type==3&&size==40);if(save_fail)return 5;memcpy(stored,data,40);has_profile=1;return 0;}
+typedef int (MS *monitor_cb)(void*,void*,void*,void*);
+int MS EnumDisplayMonitors(void*d,void*r,monitor_cb cb,void*p){CHECK(!d&&!r&&!p);CHECK(cb((void*)3,NULL,NULL,NULL));return 1;}
 static void test_background(void){
  window=11;winw=1020;winh=750;tray_fail=1;init_background();CHECK(!tray_ready&&hotkeys==5&&hotkey_mask==27);toggle_background();CHECK(main_visible);cleanup_background();
- tray_fail=0;init_background();CHECK(tray_ready);toggle_background();CHECK(!main_visible);toggle_background();CHECK(main_visible);toggle_hud();CHECK(hud_visible&&hud_mock_visible&&overlay_h==206&&overlay_x==-1908&&overlay_y==12&&alpha_flags==2&&alpha_value==210);hud_draw();
- hud_cycle_preset();CHECK(hud_preset==3&&overlay_h==306);hud_draw();hud_cycle_preset();CHECK(hud_preset==0&&overlay_h==66);hud_draw();hud_cycle_preset();CHECK(hud_preset==1&&overlay_h==106);hud_draw();
- hud_cycle_corner();CHECK(hud_corner==1&&overlay_x==-432);hud_cycle_corner();CHECK(hud_corner==2&&overlay_y==922);hud_cycle_alpha();CHECK(hud_alpha==0&&alpha_flags==1);hud_cycle_alpha();CHECK(hud_alpha==255&&alpha_flags==2);toggle_hud();CHECK(!hud_visible&&!hud_mock_visible);cleanup_background();CHECK(!hud_window&&overlay_destroyed==1&&tray_deletes==2&&unregistered==10);window=0;
+ tray_fail=0;init_background();CHECK(tray_ready);toggle_background();CHECK(!main_visible);toggle_background();CHECK(main_visible);toggle_hud();CHECK(hud_visible&&hud_mock_visible&&overlay_h==278&&overlay_x==-1908&&overlay_y==12&&alpha_flags==2&&alpha_value==210);hud_draw();
+ hud_cycle_preset();CHECK(hud_preset==3&&overlay_h==374);hud_draw();hud_cycle_preset();CHECK(hud_preset==0&&overlay_h==86);hud_draw();hud_cycle_preset();CHECK(hud_preset==1&&overlay_h==134);hud_draw();
+ hud_cycle_corner();CHECK(hud_corner==1&&overlay_x==-372);hud_cycle_corner();CHECK(hud_corner==2&&overlay_y==934);hud_cycle_alpha();CHECK(hud_alpha==0&&alpha_flags==1);hud_cycle_alpha();CHECK(hud_alpha==255&&alpha_flags==2);toggle_hud();CHECK(!hud_visible&&!hud_mock_visible);cleanup_background();CHECK(!hud_window&&overlay_destroyed==1&&tray_deletes==2&&unregistered==10);window=0;
+ CHECK(profile_validate(profile));unsigned tmp[10];memcpy(tmp,profile,40);tmp[2]=0;CHECK(!profile_validate(tmp));tmp[2]=3;tmp[5]=201;CHECK(!profile_validate(tmp));
+ window=11;CHECK(studio_click(455,374));CHECK(hud_preset==2&&hud_mask==511&&hud_scale==100);CHECK(studio_click(455,164));CHECK(hud_scale==125);CHECK(studio_click(305,442));CHECK(hud_mask==510);CHECK(studio_click(305,374));CHECK(studio_status==1&&has_profile);hud_scale=75;profile_load();CHECK(hud_scale==125&&hud_mask==510);save_fail=1;profile_save();CHECK(studio_status==2);save_fail=0;stored[5]=999;profile_load();CHECK(hud_scale==125);has_profile=0;
+ CHECK(studio_click(455,374));CHECK(studio_click(305,164));CHECK(hud_mask==16383);render_studio();CHECK(studio_click(305,248));CHECK(hud_monitor_index==1);CHECK(studio_click(305,290));CHECK(hud_offset_x==24);CHECK(studio_click(455,248));CHECK(close_to_tray==1);CHECK(studio_click(969,653));CHECK(hud_corner==0&&hud_offset_x>1000&&hud_offset_y>500);render_studio();CHECK(studio_click(455,374));window=0;
  puts("PASS: tray fallback, hotkey registration, HUD lifecycle, four presets, negative monitor coordinates and alpha modes (mocked Win32)");
+ puts("PASS: studio controls, custom metrics, profile validation, load/save failure, monitor index and offset, full preview geometry");
 }

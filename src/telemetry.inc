@@ -8,6 +8,13 @@ init_hist:
     add rax,4
     dec ecx
     jnz init_hist
+    lea rax,[rip+sensor_history]
+    mov ecx,240
+sensor_hist_init:
+    mov dword ptr [rax],-1
+    add rax,4
+    dec ecx
+    jnz sensor_hist_init
     # INVOKE PdhOpenQueryA | 0 | 0 | @pdh_query
     mov rcx, 0
     mov rdx, 0
@@ -137,6 +144,16 @@ publish_loop:
     add r9,480
     dec edx
     jnz publish_loop
+    lea r9,[rip+sensor_history]
+    mov eax,[rip+sensor_values+4]
+    mov [r9+rcx*4],eax
+    mov eax,[rip+sensor_values+8]
+    test eax,eax
+    js 1f
+    xor edx,edx
+    mov r8d,1000
+    div r8d
+1:  mov [r9+480+rcx*4],eax
     inc ecx
     cmp ecx,120
     jb publish_slot

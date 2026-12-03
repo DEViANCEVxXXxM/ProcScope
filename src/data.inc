@@ -1,15 +1,16 @@
 .section .rdata,"dr"
+gpu_sensor_link: .asciz "S / SENSORS"
 classname: .asciz "ProcScopeNative"
-titlebar: .asciz "ProcScope / Hardware Telemetry 0.6.0"
+titlebar: .asciz "ProcScope / Hardware Telemetry 0.7.0"
 err_start: .asciz "Could not initialize ProcScope."
 mono: .asciz "Consolas"
 displayface: .asciz "Segoe UI"
 brand: .asciz "PROC//SCOPE"
-tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   006"
+tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   007"
 live_msg: .asciz "LIVE // 1s TICK"
 pause_msg: .asciz "PAUSED // HOLD"
 space_msg: .asciz "SPACE: PAUSE / RESUME"
-footer: .asciz "PS-006 / LOCAL / 120 SAMPLES / N/A = NO DATA"
+footer: .asciz "PS-007 / LOCAL / 120 SAMPLES / N/A = NO DATA"
 small_msg: .asciz "Increase window size to see the dashboard."
 axis_pct: .asciz "0-100% / ~120s .. NOW"
 axis_fmt: .asciz "0-%u KiB/s / AUTO"
@@ -283,6 +284,7 @@ self_ws_mib: .zero 4
 self_private_mib: .zero 4
 instrument_records: .zero REG_CAP*32
 sensor_values: .zero 24
+sensor_history: .zero 960 # temperature C, power W; same ring slot
 snapshot_end:
 .if (snapshot_end-snapshot_begin) != SNAP_BYTES
 .error "Snapshot ABI size mismatch"
@@ -311,6 +313,7 @@ render_snapshot: .zero SNAP_BYTES
 .equ render_self_private,render_snapshot+(self_private_mib-snapshot_begin)
 .equ render_instrument,render_snapshot+(instrument_records-snapshot_begin)
 .equ render_sensors,render_snapshot+(sensor_values-snapshot_begin)
+.equ render_sensor_history,render_snapshot+(sensor_history-snapshot_begin)
 snapshot_lock: .zero 8
 stop_event: .zero 8
 worker_handle: .zero 8
@@ -392,7 +395,7 @@ disk_dev_pathbuf: .zero 64
 disk_property_buf: .zero 1024
 
 .p2align 3
-nav_ids: .zero 133*4
+nav_ids: .zero 134*4
 nav_count: .zero 4
 nav_pos: .zero 4
 nav_first: .zero 4

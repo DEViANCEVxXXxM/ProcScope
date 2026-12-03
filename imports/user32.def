@@ -40,3 +40,4 @@ EXPORTS
     DestroyMenu
     GetCursorPos
     PostMessageA
+    EnumDisplayMonitors

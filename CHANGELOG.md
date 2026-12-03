@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 — Overlay Studio
+
+- Shared instrument-tile HUD and live Studio preview; custom metric mask, four presets, proportional bars and CPU/GPU mini-sparklines.
+- Clickable controls for scale, opacity, monitor, placement map, offsets and optional close-to-tray; explicit validated per-user profile save/load/reset.
+- Dashboard GDI buffers released on hide/minimize, lazily recreated on restore.
+- NVIDIA #0 temperature and power histories; GPU page links to independent Sensors source without assuming DXGI mapping.
+- Native app/tray icon resource; reproducible generator included.
+- Extended mocks for settings validation and failures, custom metrics, monitor position, geometry and sensor history. No live Windows or gaming validation yet.
+
 ## 0.6.0 — Sensor & Background Preview
 
 - Optional System32 NVML provider; independently labeled NVIDIA index 0 temperature, power, graphics/memory clocks and fan percentage.

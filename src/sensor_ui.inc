@@ -10,25 +10,28 @@ enter render_sensor_page
     T 312,140,sensor_sub,MUTED
     T 312,160,sensor_identity,MUTED
     mov eax,[rsp+96]
-    sub eax,12
-    shr eax,1
+    sub eax,24
+    xor edx,edx
+    mov ecx,3
+    div ecx
     mov [rsp+104],eax
     mov dword ptr [rsp+112],0
  sensor_tile_loop:
     mov eax,[rsp+112]
-    mov ecx,eax
-    and ecx,1
+    xor edx,edx
+    mov ecx,3
+    div ecx
+    mov ecx,edx
     mov edx,[rsp+104]
     add edx,12
     imul ecx,edx
     add ecx,300
     mov [rsp+116],ecx
-    shr eax,1
-    imul eax,108
+    imul eax,84
     add eax,190
     mov [rsp+120],eax
-    R [rsp+116],[rsp+120],[rsp+104],96,SURFACE
-    R [rsp+116],[rsp+120],4,96,PINK
+    R [rsp+116],[rsp+120],[rsp+104],76,SURFACE
+    R [rsp+116],[rsp+120],4,76,PINK
     F small
     mov eax,[rsp+112]
     lea rdx,[rip+sensor_labels]
@@ -60,34 +63,125 @@ enter render_sensor_page
  sensor_tile_na:
     mov dword ptr [rip+valbuf],0x00412f4e
  sensor_tile_draw:
-    F big
+    F medium
     mov ecx,[rsp+116]
     add ecx,12
     mov edx,[rsp+120]
-    add edx,38
+    add edx,37
     T ecx,edx,valbuf,PINK
     inc dword ptr [rsp+112]
     cmp dword ptr [rsp+112],6
     jb sensor_tile_loop
-    R 300,526,[rsp+96],84,SURFACE
+    call render_sensor_histories
+    R 300,566,[rsp+96],82,SURFACE
     F medium
-    T 312,534,disk_sensor_label,ORANGE
+    T 312,574,disk_sensor_label,ORANGE
     F small
     lea r8,[rip+disk_sensor_off_text]
     cmp dword ptr [rip+disk_sensor_on],0
     je 1f
     lea r8,[rip+disk_sensor_on_text]
 1:  mov ecx,312
-    mov edx,560
+    mov edx,600
     mov r9d,WHITE
     call draw_text
-    T 312,580,disk_sensor_note,MUTED
+    T 312,620,disk_sensor_note,MUTED
+    T 312,660,sensor_studio_hint,MUTED
+leave
+# Compact sensor history panels. Independent #0 identity, no fake join to DXGI.
+enter render_sensor_histories
+    mov eax,[rip+winw]
+    sub eax,332
+    shr eax,1
+    mov [rsp+96],eax
+    mov dword ptr [rsp+104],0
+sensor_hist_plot:
+    mov eax,[rsp+96]
+    add eax,12
+    imul eax,[rsp+104]
+    add eax,300
+    mov [rsp+108],eax
+    R [rsp+108],360,[rsp+96],194,SURFACE
     F small
-    T 312,628,hud_keys_hint,MUTED
-    T 312,648,hud_keys_hint2,MUTED
+    mov ecx,[rsp+108]
+    add ecx,10
+    mov edx,368
+    lea r8,[rip+sensor_hist_temp]
+    cmp dword ptr [rsp+104],0
+    je 1f
+    lea r8,[rip+sensor_hist_power]
+1:  mov r9d,PINK
+    call draw_text
+    mov eax,[rsp+108]
+    add eax,62
+    mov [rip+gx],eax
+    mov dword ptr [rip+gy],400
+    mov eax,[rsp+96]
+    sub eax,72
+    mov [rip+gw],eax
+    mov dword ptr [rip+gh],122
+    R [rip+gx],[rip+gy],[rip+gw],[rip+gh],BG
+    mov eax,[rsp+104]
+    imul eax,480
+    lea rdx,[rip+render_sensor_history]
+    add rax,rdx
+    mov [rsp+112],rax
+    mov dword ptr [rip+scale],150
+    cmp dword ptr [rsp+104],0
+    je sensor_hist_grid
+    mov dword ptr [rip+scale],50
+    mov rcx,rax
+    call find_scale_ptr
+    mov eax,[rip+scale]
+    add eax,49
+    xor edx,edx
+    mov ecx,50
+    div ecx
+    imul eax,50
+    mov [rip+scale],eax
+sensor_hist_grid:
+    mov dword ptr [rsp+120],0
+sensor_hist_axis:
+    mov eax,120
+    imul eax,[rsp+120]
+    shr eax,1
+    add eax,400
+    mov [rsp+124],eax
+    R [rip+gx],[rsp+124],[rip+gw],1,GRID
+    mov eax,2
+    sub eax,[rsp+120]
+    imul eax,[rip+scale]
+    shr eax,1
+    mov r8d,eax
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+disk_temp_fmt]
+    cmp dword ptr [rsp+104],0
+    je 1f
+    lea rdx,[rip+sensor_power_fmt]
+1:  call wsprintfA
+    mov ecx,[rsp+108]
+    add ecx,10
+    mov edx,[rsp+124]
+    sub edx,6
+    T ecx,edx,valbuf,MUTED
+    inc dword ptr [rsp+120]
+    cmp dword ptr [rsp+120],3
+    jb sensor_hist_axis
+    mov dword ptr [rip+area_enabled],1
+    mov rcx,[rsp+112]
+    mov edx,PINK
+    call graph_series_ptr
+    T [rip+gx],532,sensor_hist_time,MUTED
+    inc dword ptr [rsp+104]
+    cmp dword ptr [rsp+104],2
+    jb sensor_hist_plot
 leave
 .section .rdata,"dr"
-nav_sensors: .asciz "06 / SENSORS + HUD"
+nav_sensors: .asciz "06 / SENSORS"
+sensor_hist_temp: .asciz "GPU TEMP #0 / HISTORY"
+sensor_hist_power: .asciz "GPU POWER #0 / HISTORY"
+sensor_hist_time: .asciz "120 SAMPLES / NOW >"
+sensor_studio_hint: .asciz "H: OVERLAY STUDIO / O: TOGGLE HUD"
 sensor_title: .asciz "06 / HARDWARE SENSORS"
 sensor_sub: .asciz "NVML / OPTIONAL NVIDIA DRIVER TELEMETRY"
 sensor_identity: .asciz "NVIDIA INDEX 0 / NOT MAPPED TO THE DXGI DEVICE LIST"

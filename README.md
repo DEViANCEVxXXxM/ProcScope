@@ -4,7 +4,7 @@
 
 ProcScope is a compact cyberbrutalist Windows hardware monitor. It collects local system metrics and maintains independent device histories in a single executable. The production application is Intel-syntax assembly with direct system DLL imports; there is no CRT, .NET, bundled third-party runtime, driver or network service.
 
-## v0.6.0 — Sensor & Background Preview
+## v0.7.0 — Overlay Studio
 
 One persistent hardware sidebar connects Overview, processor, memory and individual physical disk, network and GPU pages. No legacy overview/explorer toggle remains. Click a card to open the corresponding detail page. The GPU overview combines utilization and dedicated memory in one module with independent scales. A battery page is present only when a valid charge sample is available; AC status remains in the sidebar.
 
@@ -21,19 +21,28 @@ The UI uses a dark high-contrast palette, proportional display typography and mo
 Topology is queried once at startup through `GetLogicalProcessorInformationEx(RelationAll)`; cache sizes are aggregate KiB, including separate instruction/data caches. Zero cache size means not reported. SMT `INACTIVE` means no observed core has multiple active threads; it does not establish whether the CPU supports SMT. `CallNtPowerInformation(ProcessorInformation)` provides the mean reported current MHz and maximum reported MaxMhz on supported single-group systems with at most 64 active logical processors. This is not measured effective clock, boost frequency or a promise of real-time precision. `K32GetPerformanceInfo` provides the additional memory/system counters. System cache overlaps available and in-use categories; these metrics must not be summed. Failed queries show N/A or an explicit topology-unavailable state. Sidebar disk/network values are the sum of both channels only when both are valid. Detailed rate and capacity axes use unit-bearing labels, and shared percentage graphs display numeric ticks.
 
 
-### New: sensors, background mode and hardware HUD
+### Sensors, background mode and hardware HUD
 
 Press **S** to open the Sensors page. The worker attempts to load NVIDIA `nvml.dll` using `LOAD_LIBRARY_SEARCH_SYSTEM32`; no DLL is bundled, and a missing library does not affect existing telemetry. The provider displays the NVML device count and sensor values for **NVIDIA index 0**, separately from the DXGI list. Temperature, power (whole watts), reported graphics/memory MHz and fan target percentage are queried independently. Unsupported values show N/A; fan percentage is not RPM. A driver installed only in the legacy NVSMI directory is not discovered by this preview. No vendor settings are changed. The library is unloaded during worker shutdown.
 
 Disk temperature is **off by default**. Press **D** in the dashboard to opt in/out. A read-only `IOCTL_STORAGE_QUERY_PROPERTY` query for `StorageDeviceTemperatureProperty` (52) is issued at activation and then nominally every 15 samples for observed physical-disk records. The temperature at index 0 is displayed on each disk page; the driver may expose a composite reading. Unsupported, truncated, negative or out-of-range data is N/A. Polling may wake sleeping disks. This is not SMART health or a full sensor inventory.
 
-A tray icon provides a menu for showing/hiding the dashboard, toggling HUD, cycling its preset, corner and opacity, and exiting the process. Double-click the icon to restore the dashboard. Closing the main window still **exits** the program, rather than silently leaving it running. A hidden or minimized dashboard is not invalidated on each sample, but the worker continues and the HUD can update. If the tray cannot be registered, hiding the dashboard is refused; global shortcut conflicts can be bypassed using the tray menu or O in the dashboard. No startup registration or settings persistence is implemented.
+A tray icon provides a menu for showing/hiding the dashboard, toggling HUD, cycling its preset, corner and opacity, and exiting the process. Double-click the icon to restore the dashboard. Closing the main window exits by default. Overlay Studio offers an explicit close-to-tray option. Hiding or minimizing the dashboard releases its cached GDI bitmaps and skips telemetry-triggered painting; the worker continues and the HUD can update. If the tray cannot be registered, hiding the dashboard is refused; global shortcut conflicts can be bypassed using the tray menu or O in the dashboard. No automatic startup registration is implemented.
 
-The hardware HUD is a separate click-through, non-activating, layered topmost window. It uses the same UI-owned snapshot, not a second polling worker. It has four presets (CPU/GPU; plus RAM/VRAM; plus NVIDIA sensors; plus disk/network/self memory), four corners and three opacity modes (opaque, translucent, background color-key). It opens on the foreground window's monitor at activation; the tray menu may use the dashboard's monitor instead. Toggle the HUD off/on to reposition after changing monitor. A visible HUD repaints when a snapshot or preset changes. Borderless/windowed game compatibility, actual click-through, DWM latency and performance impact require Windows testing; exclusive fullscreen and anti-cheat compatibility are **not guaranteed**. No game hooks, DLL injection, game memory access, driver or FPS estimates are implemented.
+The hardware HUD is a separate click-through, non-activating, layered topmost window. It shares the dashboard snapshot and does not start another polling worker. The new visual card renderer uses two-column instrument tiles, proportional usage bars and 60-sample CPU/GPU sparklines on Advanced/Full. The Sensors page also shows 120-sample histories for NVIDIA #0 temperature and power; gaps remain missing. A link on the GPU page opens the independent Sensors page; the NVML and DXGI identities are not assumed equal.
+
+### Overlay Studio
+
+Press **H** or select **07 / OVERLAY STUDIO** in the device index. The left panel has clickable controls for presets, HUD scale (75–200% in 25% steps), corner, alpha, monitor, close-to-tray, offsets, HUD toggle, hide, save and reset. Choose from 14 measured metrics; at least one must remain enabled. Changing preset restores its default metric selection. The preview uses the same renderer as the HUD at 100% logical size; it is not a live compositing preview of transparency. Click the monitor map to position the HUD, or adjust X/Y in 24-pixel increments. Monitor 0 selects the foreground monitor on activation; 1–16 select the current enumeration order. The index is not a stable monitor identifier. Position is clamped to the display rectangle; large offsets are bounded to +/-4096 pixels. Scale controls font and geometry together, not independent font size or automatic DPI scaling. Alpha 0 uses background color-key; other modes set uniform opacity for the entire HUD, including text.
+
+**Save profile** writes one validated 40-byte binary value at `HKCU\Software\ProcScope\OverlayProfileV1`; changes apply in the current session even if saving fails. Reset restores in-memory defaults; save to persist those defaults. The HUD is always off at launch. There is no automatic Windows startup registration. Close-to-tray is opt-in; choose Exit ProcScope from the tray menu to terminate. No network requests are performed by ProcScope. A native icon resource is bundled; optionally regenerate it with `python3 resources/make_icon.py` (not required to build).
+
+Borderless/windowed game compatibility, real click-through behavior, DWM latency and performance impact require Windows testing. Exclusive fullscreen and anti-cheat compatibility are **not guaranteed**. No game hooks, DLL injection, game memory access, driver or FPS estimates are implemented.
 
 | Input | Action |
 | --- | --- |
 | S | Sensors page |
+| H | Overlay Studio |
 | D | Toggle disk temperature polling (session only) |
 | O | Toggle hardware HUD when dashboard has focus |
 | Ctrl+Shift+O | Global HUD toggle |
@@ -73,7 +82,7 @@ python3 tests/run_linux.py
 python3 tests/verify_pe.py ProcScope.exe
 ```
 
-The C code in `tests/` is a test harness only. CI cross-builds and executes the actual assembly procedures with Microsoft ABI mocks. It does not execute the Windows GUI. v0.6.0 was cross-built and tested in this way; live Windows rendering, DPI and counter accuracy remain unverified for this release. See [Windows checklist](docs/WINDOWS-TEST.md).
+The C code in `tests/` is a test harness only. CI cross-builds and executes the actual assembly procedures with Microsoft ABI mocks. It does not execute the Windows GUI. v0.7.0 was cross-built and tested in this way; live Windows rendering, DPI and counter accuracy remain unverified for this release. See [Windows checklist](docs/WINDOWS-TEST.md).
 
 ## Source
 
@@ -81,6 +90,8 @@ The C code in `tests/` is a test harness only. CI cross-builds and executes the 
 - `src/sensors.inc`: optional read-only NVML and storage temperature provider
 - `src/sensor_ui.inc`: sensor page in the unified navigation
 - `src/background.inc`: tray lifecycle, global shortcuts and independent layered HUD
+- `src/studio.inc`: shared HUD renderer, profile settings, monitor placement and preview
+- `resources/`: native icon and reproducible resource generator
 - `src/telemetry.inc`, `src/registry.inc`, `src/hardware.inc`, `src/worker.inc`: provider and snapshot engine
 - `src/topology.inc`: bounded Win64 topology parser and live frequency/memory queries
 - `src/instrument.inc`: self CPU/memory, additional disk/network metrics, GPU engine classes, history statistics
@@ -94,7 +105,7 @@ See [Architecture](docs/ARCHITECTURE.md), [Russian documentation](docs/README.ru
 
 ## Limits
 
-Experimental release. Registry holds 128 session identities; CPU history is limited to 64 observed logical processors. A CPU count mismatch indicates incomplete counters or a topology/configuration difference, not a diagnosis. Device IDs are session-local; PDH disk identifiers do not guarantee stable physical identity across reconfiguration. Hardware APIs may be incomplete on some drivers. GPU classification is available only for matched DXGI adapters. ASCII metadata fallback, no per-process list, CPU/AMD/Intel GPU temperature providers, separate engine histories, shared GPU memory, SMART, disk capacity/health or custom caption. The HUD has no FPS/frame-time data, fixed physical-pixel dimensions, and no saved settings or automatic startup. NVML currently observes NVIDIA index 0 separately from DXGI; no multi-GPU mapping is inferred. Disk temperature polling is opt-in and driver-dependent. Engine classes and additional disk/network metrics are current samples, not additional history channels. The self-monitor measures CPU and memory but has not been benchmarked on real Windows. Topology refresh requires restart; topology buffers are bounded to 128 KiB, and frequency is unavailable for unsupported/multiple processor groups. DPI and GDI geometry are tested with mocks, not real display hardware. Mini-chart rendering cost has not been measured.
+Experimental release. Registry holds 128 session identities; CPU history is limited to 64 observed logical processors. A CPU count mismatch indicates incomplete counters or a topology/configuration difference, not a diagnosis. Device IDs are session-local; PDH disk identifiers do not guarantee stable physical identity across reconfiguration. Hardware APIs may be incomplete on some drivers. GPU classification is available only for matched DXGI adapters. ASCII metadata fallback, no per-process list, CPU/AMD/Intel GPU temperature providers, separate engine histories, shared GPU memory, SMART, disk capacity/health or custom caption. The HUD has no FPS/frame-time data, independent font-size control, automatic DPI scaling, per-background alpha or automatic startup. Monitor enumeration indices may change. NVML currently observes NVIDIA index 0 separately from DXGI; no multi-GPU mapping is inferred. Disk temperature polling is opt-in and driver-dependent. Engine classes and additional disk/network metrics are current samples, not additional history channels. The self-monitor measures CPU and memory but has not been benchmarked on real Windows. Topology refresh requires restart; topology buffers are bounded to 128 KiB, and frequency is unavailable for unsupported/multiple processor groups. DPI and GDI geometry are tested with mocks, not real display hardware. Mini-chart rendering cost has not been measured.
 
 ## Metric references
 
@@ -105,3 +116,5 @@ Experimental release. Registry holds 128 session identities; CPU history is limi
 - [NVIDIA NVML API reference](https://docs.nvidia.com/deploy/nvml-api/latest/nvml-api-reference.html) and [device queries](https://docs.nvidia.com/deploy/nvml-api/latest/api/group__nvmlDeviceQueries.html).
 - [Windows storage temperature descriptor](https://learn.microsoft.com/windows/win32/api/winioctl/ns-winioctl-storage_temperature_data_descriptor).
 - [Windows layered windows](https://learn.microsoft.com/windows/win32/winmsg/window-features) and [Shell_NotifyIcon](https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shell_notifyicona).
+
+- [RegGetValueA](https://learn.microsoft.com/windows/win32/api/winreg/nf-winreg-reggetvaluea), [RegSetKeyValueA](https://learn.microsoft.com/windows/win32/api/winreg/nf-winreg-regsetkeyvaluea) and [EnumDisplayMonitors](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-enumdisplaymonitors).

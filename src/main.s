@@ -2,7 +2,7 @@
 .text
 .equ REG_CAP,128
 .equ REG_SIZE,1216
-.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44+12+REG_CAP*32+24
+.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44+12+REG_CAP*32+24+960
 .equ SNAP_DWORDS,SNAP_BYTES/4
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
@@ -40,6 +40,11 @@ enter start
     mov rdx, 32512
     call LoadCursorA
     mov [rip+wc+40], rax
+    mov rcx,[rip+instance]
+    mov edx,101
+    call LoadIconA
+    mov [rip+wc+32],rax
+    mov [rip+wc+72],rax
     # INVOKE RegisterClassExA | @wc
     lea rcx, [rip+wc]
     call RegisterClassExA
@@ -147,6 +152,12 @@ enter wndproc
     jnz wm_taskbar
 1:  cmp edx,1
     je wm_create
+    cmp edx,0x7e
+    je wm_display
+    cmp edx,0x10
+    je wm_close
+    cmp edx,5
+    je wm_size
     cmp edx,2
     je wm_destroy
     cmp edx,0x113
@@ -223,7 +234,7 @@ timer_main:
 wm_hotkey:
     mov ecx,[rsp+112]
     call background_command
-    jmp wp_zero
+    jmp key_redraw
 wm_tray:
     cmp dword ptr [rsp+120],0x205
     je tray_context
@@ -232,7 +243,7 @@ wm_tray:
     jmp wp_zero
 tray_context:
     call tray_menu
-    jmp wp_zero
+    jmp key_redraw
 wm_restore_main:
     call show_main
     jmp wp_zero
@@ -335,7 +346,7 @@ local_hud:
     bt qword ptr [rsp+120],30
     jc wp_zero
     call toggle_hud
-    jmp wp_zero
+    jmp key_redraw
 key_pause:
     # Ignore auto-repeat.
     bt qword ptr [rsp+120],30
@@ -383,6 +394,28 @@ wm_minmax:
     mov dword ptr [rax+24],900
     mov dword ptr [rax+28],700
     jmp wp_zero
+wm_display:
+    cmp dword ptr [rip+hud_visible],0
+    je key_redraw
+    call hud_monitor
+    call hud_layout
+    jmp key_redraw
+wm_size:
+    cmp qword ptr [rsp+112],1
+    jne key_redraw
+    call free_frame_buffers
+    jmp wp_zero
+wm_close:
+    cmp dword ptr [rip+close_to_tray],0
+    je close_now
+    cmp dword ptr [rip+tray_ready],0
+    je close_now
+    call toggle_background
+    jmp wp_zero
+close_now:
+    mov rcx,[rsp+96]
+    call DestroyWindow
+    jmp wp_zero
 wm_destroy:
     call cleanup_background
     # INVOKE KillTimer | L:96 | 1
@@ -411,4 +444,5 @@ leave
 .include "sensors.inc"
 .include "sensor_ui.inc"
 .include "background.inc"
+.include "studio.inc"
 .include "data.inc"
