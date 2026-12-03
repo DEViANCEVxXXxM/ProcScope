@@ -5,7 +5,7 @@ enter refresh_dxgi
     mov qword ptr [rsp+96],0
     lea rcx,[rip+iid_factory]
     lea rdx,[rsp+96]
-    call CreateDXGIFactory
+    call CreateDXGIFactory1
     test eax,eax
     js dxgi_done
     cmp qword ptr [rsp+96],0
@@ -17,7 +17,7 @@ enter refresh_dxgi
     mov rax,[rcx]
     mov edx,[rsp+104]
     lea r8,[rsp+112]
-    call qword ptr [rax+56] # IDXGIFactory::EnumAdapters
+    call qword ptr [rax+96] # IDXGIFactory1::EnumAdapters1
     test eax,eax
     js dxgi_release_factory
     mov rcx,[rsp+112]
@@ -25,7 +25,7 @@ enter refresh_dxgi
     jz dxgi_release_factory
     mov rax,[rcx]
     lea rdx,[rip+dxgi_desc]
-    call qword ptr [rax+64] # IDXGIAdapter::GetDesc
+    call qword ptr [rax+80] # IDXGIAdapter1::GetDesc1
     test eax,eax
     js dxgi_release_adapter
     mov eax,[rip+dxgi_count]
@@ -42,6 +42,8 @@ enter refresh_dxgi
     mov eax,-1
  dxgi_capacity:
     mov [rdx+8],eax
+    mov eax,[r8+304]
+    mov [rdx+12],eax
     xor ecx,ecx
  dxgi_name:
     movzx eax,word ptr [r8+rcx*2]
@@ -158,6 +160,8 @@ enter attach_gpu_metadata
     mov rdx,[rsp+96]
     mov eax,[r8+8]
     mov [rdx+1200],eax
+    mov eax,[r8+12]
+    mov [rdx+1208],eax
     cmp byte ptr [r8+16],0
     je meta_done
     xor ecx,ecx
@@ -311,3 +315,48 @@ enter attach_disk_metadata
     mov byte ptr [r8+rax],0
  disk_meta_done:
 leave
+
+# Aggregate only valid hardware/unknown-class adapter values; exclude known software.
+hardware_gpu_total:
+    mov eax,-1
+    lea rdx,[rip+registry_records]
+    mov ecx,[rip+registry_count]
+1:  test ecx,ecx
+    jz 3f
+    cmp dword ptr [rdx],4
+    jne 2f
+    test dword ptr [rdx+1208],2
+    jnz 2f
+    cmp eax,[rdx+4]
+    cmovl eax,[rdx+4]
+2:  add rdx,REG_SIZE
+    dec ecx
+    jmp 1b
+3:  mov [rip+values+28],eax
+    ret
+hardware_vram_total:
+    xor eax,eax
+    xor r8d,r8d
+    lea rdx,[rip+registry_records]
+    mov ecx,[rip+registry_count]
+1:  test ecx,ecx
+    jz 3f
+    cmp dword ptr [rdx],4
+    jne 2f
+    test dword ptr [rdx+1208],2
+    jnz 2f
+    mov r9d,[rdx+8]
+    test r9d,r9d
+    js 2f
+    add rax,r9
+    inc r8d
+2:  add rdx,REG_SIZE
+    dec ecx
+    jmp 1b
+3:  test r8d,r8d
+    jz 4f
+    cmp rax,0x7fffffff
+    jbe 5f
+4:  mov eax,-1
+5:  mov [rip+values+32],eax
+    ret

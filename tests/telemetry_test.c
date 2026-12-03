@@ -79,21 +79,21 @@ extern Device *MS registry_get(int,const char*);
 static Device *find_dev(int kind,const char* key){for(unsigned i=0;i<registry_count;i++)if(registry_records[i].kind==kind&&!strcmp(registry_records[i].key,key))return &registry_records[i];CHECK(0);return NULL;}
 /* DXGI vtable mocks; deliberately reversed enumeration vs PDH. */
 typedef struct { void **vt; unsigned index; } Com;
-static int dxgi_fail, dxgi_releases, storage_fail, disk_handles;
+static int dxgi_fail, dxgi_releases, storage_fail, disk_handles, mock_software;
 static uint32_t MS mock_release(Com *p){++dxgi_releases;return 0;}
-static void *adapter_vt[9];static Com adapters[2]={{adapter_vt,0},{adapter_vt,1}};
+static void *adapter_vt[11];static Com adapters[2]={{adapter_vt,0},{adapter_vt,1}};
 static int MS mock_enum(Com *p,uint32_t index,Com **out){if(index>=2)return (int)0x887A0002;*out=&adapters[index];return 0;}
-static int MS mock_desc(Com *p,void *out){memset(out,0,304);const char *name=p->index?"Mock GPU A":"Mock GPU B";for(unsigned i=0;name[i];i++)((uint16_t*)out)[i]=name[i];*(uint64_t*)((char*)out+272)=(p->index?8ULL:4ULL)<<30;*(uint64_t*)((char*)out+296)=p->index?1:2;return 0;}
-static void *factory_vt[8];static Com factory={factory_vt,0};
-int MS CreateDXGIFactory(const void *iid,Com **out){CHECK(*(const uint32_t*)iid==0x7b7166ec);if(dxgi_fail)return -1;factory_vt[2]=mock_release;factory_vt[7]=mock_enum;adapter_vt[2]=mock_release;adapter_vt[8]=mock_desc;*out=&factory;return 0;}
-int MS wsprintfA(char *out,const char *fmt,...){__builtin_ms_va_list ap;__builtin_ms_va_start(ap,fmt);char *q=out;for(;*fmt;fmt++){if(*fmt!='%'){*q++=*fmt;continue;}++fmt;if(*fmt=='%'){*q++='%';continue;}CHECK(*fmt=='u');q+=sprintf(q,"%u",__builtin_va_arg(ap,unsigned));}*q=0;__builtin_ms_va_end(ap);return q-out;}
+static int MS mock_desc(Com *p,void *out){memset(out,0,312);const char *name=p->index?"Mock GPU A":"Mock GPU B";for(unsigned i=0;name[i];i++)((uint16_t*)out)[i]=name[i];*(uint64_t*)((char*)out+272)=(p->index?8ULL:4ULL)<<30;*(uint64_t*)((char*)out+296)=p->index?1:2;*(uint32_t*)((char*)out+304)=(p->index&&mock_software)?2:0;return 0;}
+static void *factory_vt[14];static Com factory={factory_vt,0};
+int MS CreateDXGIFactory1(const void *iid,Com **out){CHECK(*(const uint32_t*)iid==0x770aae78);if(dxgi_fail)return -1;factory_vt[2]=mock_release;factory_vt[12]=mock_enum;adapter_vt[2]=mock_release;adapter_vt[10]=mock_desc;*out=&factory;return 0;}
+int MS wsprintfA(char *out,const char *fmt,...){__builtin_ms_va_list ap;__builtin_ms_va_start(ap,fmt);char *q=out;for(;*fmt;fmt++){if(*fmt!='%'){*q++=*fmt;continue;}++fmt;if(*fmt=='%'){*q++='%';continue;}if(*fmt=='s'){q+=sprintf(q,"%s",__builtin_va_arg(ap,char*));continue;}CHECK(*fmt=='u');q+=sprintf(q,"%u",__builtin_va_arg(ap,unsigned));}*q=0;__builtin_ms_va_end(ap);return q-out;}
 void *MS CreateFileA(const char *name,uint32_t access,uint32_t share,void *sec,uint32_t mode,uint32_t flags,void *templ){CHECK(!access&&share==3&&mode==3&&!flags);CHECK(strstr(name,"PhysicalDrive")!=NULL);++disk_handles;return storage_fail?(void*)-1:(void*)9;}
 int MS DeviceIoControl(void *h,uint32_t code,void *in,uint32_t inlen,void *out,uint32_t outlen,uint32_t *returned,void *ov){CHECK(h==(void*)9&&code==0x2d1400&&inlen==12&&outlen==1024&&!ov);CHECK(!((uint32_t*)in)[0]&&!((uint32_t*)in)[1]);memset(out,0,1024);((uint32_t*)out)[1]=64;((uint32_t*)out)[4]=36;strcpy((char*)out+36,"Mock NVMe");*returned=64;return 1;}
 /* GDI mocks: run actual Explorer paint paths and validate geometry and strings.
    This tests calls and clipping bounds, not Windows rasterization. */
 extern void MS render_explorer(void);
 extern int MS explorer_key(int),explorer_click(int,int);
-extern uint32_t explorer_selection,explorer_mode,explorer_category,explorer_count_value,winw,winh;
+extern uint32_t explorer_category,winw,winh;
 extern uintptr_t drawdc,font_small,font_medium,font_big;
 static unsigned paint_rects,paint_texts,paint_lines;
 void *MS CreateFontA(int a,int b,int c,int d,int e,int f,int g,int h,int i,int j,int k,int l,int m,const char*n){return (void*)1;}
@@ -117,17 +117,66 @@ int MS MoveToEx(void *d,int x,int y,void *p){CHECK(x>=0&&y>=0&&x<(int)winw&&y<(i
 int MS SetPixelV(void *d,int x,int y,uint32_t c){CHECK(x>=0&&y>=0&&x<(int)winw&&y<(int)winh);return 1;}
 int MS LineTo(void *d,int x,int y){CHECK(x>=0&&y>=0&&x<(int)winw&&y<(int)winh);++paint_lines;return 1;}
 void *MS CreatePen(int style,int w,uint32_t c){return (void*)1;}
+extern int32_t nav_selected,nav_thread_id,nav_matrix_ids[64],nav_matrix_count,nav_matrix_top,nav_cellw,nav_cellh,nav_count,nav_pos;
+extern int32_t nav_core_total,ui_dpi;
+int MS Polygon(void *d,const int *pts,int n){CHECK(n>=4&&n<=122);for(int i=0;i<n;i++){CHECK(pts[i*2]>=0&&pts[i*2]<(int)winw&&pts[i*2+1]>=0&&pts[i*2+1]<(int)winh);}return 1;}
+static int mock_dpi=96;
+int MS GetDpiForWindow(void *w){return mock_dpi;}
+int MS SetMapMode(void *d,int m){return 1;}
+int MS SetWindowExtEx(void *d,int x,int y,void *p){return 1;}
+int MS SetViewportExtEx(void *d,int x,int y,void *p){return 1;}
+extern void MS setup_ui_scale(void),hardware_gpu_total(void),hardware_vram_total(void);
+extern int32_t physical_w,physical_h;
+extern Device render_registry_records[128];extern uint32_t render_registry_count;
+static void test_dense(void){
+ Device backup[128];memcpy(backup,render_registry_records,sizeof backup);unsigned count=render_registry_count;
+ memset(render_registry_records,0,sizeof backup);render_registry_count=64;
+ for(int i=0;i<64;i++){Device*d=render_registry_records+i;d->kind=1;d->a=i;d->seen=1;snprintf(d->key,96,"0,%d",63-i);strcpy(d->name,d->key);for(int j=0;j<120;j++)d->hist[0][j]=i;}
+ for(int n=16;n<=32;n+=16){render_registry_count=n;CHECK(explorer_key('1'));render_explorer();CHECK(nav_matrix_count==n&&nav_cellh>=50);}
+ render_registry_count=64;CHECK(explorer_key('1'));render_explorer();CHECK(nav_matrix_count==64);for(int i=0;i<64;i++)CHECK(nav_matrix_ids[i]==63-i);
+ CHECK(explorer_click(305,nav_matrix_top+3));CHECK(nav_thread_id==63);render_explorer();
+ memcpy(render_registry_records,backup,sizeof backup);render_registry_count=count;CHECK(explorer_key('0'));
+ for(int i=0;i<3;i++){mock_dpi=96+i*24;physical_w=1600;physical_h=1000;setup_ui_scale();CHECK(winw>=1020&&winh>=750&&ui_dpi<=mock_dpi);render_explorer();}
+ mock_dpi=96;physical_w=900;physical_h=700;setup_ui_scale();CHECK(winw>=1020&&winh>=750);render_explorer();CHECK(explorer_key('0'));render_explorer();CHECK(explorer_click(900,120)&&nav_selected==-3);render_explorer();CHECK(explorer_key('0'));
+ for(unsigned i=0;i<count;i++){Device*d=render_registry_records+i;if(d->kind==4){*(uint32_t*)d->reserved=2;}}
+ render_explorer();CHECK(!explorer_key('4'));memcpy(render_registry_records,backup,sizeof backup);render_registry_count=count;
+ puts("PASS: 64-thread numerical sort, dense layout, simulated DPI scaling, software GPU navigation exclusion");
+}
 static void test_explorer(void){
- winw=1020;winh=750;drawdc=font_small=font_medium=font_big=1;
- CHECK(explorer_key('1')&&explorer_mode==1&&explorer_category==1);
- for(int category=1;category<=4;category++){CHECK(explorer_key('0'+category));render_explorer();CHECK(explorer_count_value>0);CHECK(explorer_key(0x28));render_explorer();CHECK(explorer_selection<explorer_count_value);}
- CHECK(explorer_click(25,105)&&explorer_category==1);CHECK(explorer_click(25,185)&&explorer_selection==1);
- CHECK(explorer_key(0x22)&&explorer_selection==explorer_count_value-1);CHECK(explorer_key(0x21)&&explorer_selection==0);
- CHECK(explorer_click(520,60)&&explorer_mode==0);CHECK(explorer_key(9)&&explorer_mode==1);CHECK(explorer_key('0')&&explorer_mode==0);
- CHECK(paint_rects>100&&paint_texts>100);puts("PASS: Explorer navigation, category switching, mouse hit-testing, minimum-size plot geometry and text calls (GDI mocked)");
+ winw=1020;winh=750;drawdc=font_small=font_medium=font_big=1;nav_core_total=3;
+ CHECK(explorer_key('0')&&nav_selected==-1);render_explorer();CHECK(nav_count>=6);CHECK(explorer_click(350,120)&&nav_selected==-2);render_explorer();CHECK(explorer_key('0'));render_explorer();CHECK(explorer_click(900,120)&&nav_selected==-3);render_explorer();
+ CHECK(explorer_key('1')&&nav_selected==-2);render_explorer();CHECK(nav_matrix_count==3);CHECK(explorer_click(305,nav_matrix_top+3));CHECK(nav_thread_id==nav_matrix_ids[0]);render_explorer();CHECK(explorer_click(305,nav_matrix_top+3)&&nav_thread_id==-1);
+ for(int category=2;category<=4;category++){CHECK(explorer_key('0'+category));render_explorer();CHECK(nav_selected>=0&&explorer_category==category);}
+ CHECK(explorer_click(25,126)&&nav_selected==-1);render_explorer();CHECK(explorer_click(25,210)&&nav_selected==-3);render_explorer();CHECK(explorer_key(0x22));render_explorer();CHECK(nav_pos<nav_count);CHECK(explorer_key(0x21));render_explorer();CHECK(explorer_key('0')&&nav_selected==-1);
+ CHECK(paint_rects>100&&paint_texts>100);puts("PASS: unified shell, CPU matrix click, device navigation, minimum geometry, area polygons (GDI mocked)");
 }
 static void step(void){++tick;rx+=1024*1024;tx+=256*1024;sample_all();}
+/* Variable-length records, duplicate NUMA IDs, split L1 and multiple caches. */
+extern void MS init_topology(void), sample_cpu_extra(void), sample_memory_extra(void);
+extern int MS parse_topology(void*,uint32_t);
+extern uint32_t topo_valid,topo_counts[9];
+extern int32_t cpu_mhz,cpu_max_mhz,uptime_min,mem_extra[8];
+static unsigned char topo_fixture[1024];
+static unsigned topo_n;
+static int topology_fail,frequency_fail,performance_fail;
+static void record(unsigned kind,unsigned size,unsigned flags,unsigned cache_kib){
+ CHECK(topo_n+size<=sizeof topo_fixture);unsigned char *p=topo_fixture+topo_n;memset(p,0,size);memcpy(p,&kind,4);memcpy(p+4,&size,4);memcpy(p+8,&flags,4);unsigned bytes=cache_kib*1024;memcpy(p+12,&bytes,4);topo_n+=size;
+}
+int MS GetLogicalProcessorInformationEx(unsigned kind,void*buf,unsigned*size){CHECK(kind==65535);if(!buf){*size=topo_n;return 0;}CHECK(*size>=topo_n);if(topology_fail)return 0;memcpy(buf,topo_fixture,topo_n);*size=topo_n;return 1;}
+int MS CallNtPowerInformation(unsigned kind,void*input,unsigned inlen,void*output,unsigned len){CHECK(kind==11&&!input&&!inlen&&len==nav_core_total*24);if(frequency_fail)return -1;uint32_t*p=output;for(unsigned i=0;i<len/24;i++){p[6*i]=i;p[6*i+1]=4000;p[6*i+2]=2000+i*100;}return 0;}
+int MS K32GetPerformanceInfo(void*output,unsigned len){CHECK(len==104&&*(uint32_t*)output==104);if(performance_fail)return 0;uint64_t*p=output;memset(p,0,len);p[1]=4096;p[2]=8192;p[6]=1024;p[8]=512;p[9]=256;p[10]=4096;uint32_t*q=output;q[22]=777;q[23]=88;q[24]=999;return 1;}
+static void test_topology(void){
+ topo_n=0;record(0,48,0,0);record(0,48,1,0);record(1,48,7,0);record(6,48,7,0);record(1,48,12,0);record(2,56,1,32);record(2,56,1,32);record(2,56,2,512);record(2,56,3,32768);record(3,48,0,0);record(4,80,65536,0);record(5,48,0,0);
+ nav_core_total=3;init_topology();CHECK(topo_valid==1);CHECK(topo_counts[0]==2&&topo_counts[1]==1&&topo_counts[2]==1&&topo_counts[3]==2&&topo_counts[4]==1&&topo_counts[5]==1&&topo_counts[6]==64&&topo_counts[7]==512&&topo_counts[8]==32768);
+ topo_fixture[48+8]=0;init_topology();CHECK(topo_valid&&topo_counts[1]==0);topo_fixture[48+8]=1;init_topology();CHECK(topo_counts[1]==1);
+ sample_cpu_extra();CHECK(cpu_mhz==2100&&cpu_max_mhz==4000);frequency_fail=1;sample_cpu_extra();CHECK(cpu_mhz==-1&&cpu_max_mhz==-1);frequency_fail=0;
+ topo_counts[4]=2;sample_cpu_extra();CHECK(cpu_mhz==-1);topo_counts[4]=1;
+ CHECK(!parse_topology(topo_fixture,topo_n-1)&&!topo_valid);CHECK(!parse_topology(topo_fixture,7));topology_fail=1;init_topology();CHECK(!topo_valid);topology_fail=0;init_topology();CHECK(topo_valid);
+ sample_memory_extra();CHECK(mem_extra[0]==16&&mem_extra[1]==32&&mem_extra[2]==4&&mem_extra[3]==2&&mem_extra[4]==1&&mem_extra[5]==88&&mem_extra[6]==999&&mem_extra[7]==777);performance_fail=1;sample_memory_extra();for(int i=0;i<8;i++)CHECK(mem_extra[i]==-1);performance_fail=0;
+ puts("PASS: topology record bounds, SMT, unique NUMA, aggregate caches, group guard, reported clock and performance information");
+}
 int main(void){
+ test_topology();
  init_telemetry(); CHECK(history[0][119]==-1); step();
  CHECK(values[0]==-1&&values[1]==42&&values[2]==-1&&values[4]==-1&&values[6]==80&&values[7]==-1);
  step(); CHECK(values[0]==60&&values[1]==42&&values[2]==2048&&values[3]==512&&values[4]==1024&&values[5]==256&&values[6]==80);
@@ -148,8 +197,9 @@ int main(void){
  for(int i=0;i<130;i++)step(); CHECK(disk_handles==2); CHECK(next_slot==137%120); CHECK(history[0][(next_slot+119)%120]==60);
  gpu_ok=0;step();CHECK(values[7]==-1&&values[8]==2560);gpu_ok=1;array_overflow=1;step();CHECK(values[7]==-1&&values[8]==-1&&core_count==0&&values[2]==2048);array_overflow=0;step();CHECK(values[7]==61&&values[8]==2560);
  shutdown_telemetry();puts("PASS: ABI offsets, CPU deltas, RAM, PDH rates, network rates/reset, battery, GPU grouping and status, VRAM, core filtering, memory amounts, overflow, failure/recovery, ring wrap");
- next_slot=0;sample_count=0;pause_generation=0;worker_generation=0;CHECK(worker_main(NULL)==0);CHECK(waits==3&&sample_count==3&&next_slot==3);CHECK(history[0][1]==-1&&history[0][2]==-1);CHECK(!lock_held);test_explorer();CHECK(find_dev(4,"luid_0x0_0x1_phys_0")==gpu);CHECK(registry_get(4,"luid_0x0_0x1_phys_0")==gpu);
+ next_slot=0;sample_count=0;pause_generation=0;worker_generation=0;CHECK(worker_main(NULL)==0);CHECK(waits==3&&sample_count==3&&next_slot==3);CHECK(history[0][1]==-1&&history[0][2]==-1);CHECK(!lock_held);test_explorer();test_dense();CHECK(find_dev(4,"luid_0x0_0x1_phys_0")==gpu);CHECK(registry_get(4,"luid_0x0_0x1_phys_0")==gpu);
  init_telemetry();net_two=1;step();Device *wifi=find_dev(3,"00000000000001C8");CHECK(wifi->a==-1);reverse_order=1;step();CHECK(wifi->a==2048&&wifi->b==768&&net->a==1024&&net->b==256);net_two=0;step();CHECK(wifi->seen==0&&wifi->a==-1&&net->a==1024);shutdown_telemetry();
  puts("PASS: multiple network devices, reorder, removal and independent baselines; DXGI reversed enumeration, numeric LUID join, disk metadata");
+ mock_software=1;init_telemetry();sample_count=0;step();step();CHECK((*(uint32_t*)gpu->reserved&2)&&values[8]==512&&values[7]==52);shutdown_telemetry();puts("PASS: DXGI software flag propagated and excluded from aggregates");
  for(unsigned i=registry_count;i<128;i++){char k[32];snprintf(k,sizeof k,"test-%u",i);CHECK(registry_get(2,k)!=NULL);}CHECK(registry_count==128);CHECK(!registry_get(2,"overflow")&&registry_overflow==1);CHECK(registry_get(2,"0 C:")==disk);puts("PASS: stable device registry, per-device rates, adapter grouping, independent histories, missing gaps, capacity bounds");puts("PASS: worker control flow, publication, pause/resume gap, snapshot generation, non-blocking UI refresh (mocked wait/lock)");return 0;
 }

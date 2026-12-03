@@ -1,0 +1,12 @@
+PASS: topology record bounds, SMT, unique NUMA, aggregate caches, group guard, reported clock and performance information
+PASS: ABI offsets, CPU deltas, RAM, PDH rates, network rates/reset, battery, GPU grouping and status, VRAM, core filtering, memory amounts, overflow, failure/recovery, ring wrap
+PASS: unified shell, CPU matrix click, device navigation, minimum geometry, area polygons (GDI mocked)
+PASS: 64-thread numerical sort, dense layout, simulated DPI scaling, software GPU navigation exclusion
+PASS: multiple network devices, reorder, removal and independent baselines; DXGI reversed enumeration, numeric LUID join, disk metadata
+PASS: DXGI software flag propagated and excluded from aggregates
+PASS: stable device registry, per-device rates, adapter grouping, independent histories, missing gaps, capacity bounds
+PASS: worker control flow, publication, pause/resume gap, snapshot generation, non-blocking UI refresh (mocked wait/lock)
+PASS: PE32+ AMD64 GUI, ASLR/NX, no CLR, expected imports; 32256 bytes
+
+Windows runtime: NOT RUN (this version)
+GitHub Actions: NOT RUN remotely

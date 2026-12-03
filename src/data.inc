@@ -1,14 +1,15 @@
 .section .rdata,"dr"
 classname: .asciz "ProcScopeNative"
-titlebar: .asciz "ProcScope / Device Explorer 0.3"
+titlebar: .asciz "ProcScope / Hardware Telemetry 0.4.0"
 err_start: .asciz "Could not initialize ProcScope."
 mono: .asciz "Consolas"
+displayface: .asciz "Segoe UI"
 brand: .asciz "PROC//SCOPE"
-tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   003"
+tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   004"
 live_msg: .asciz "LIVE // 1s TICK"
 pause_msg: .asciz "PAUSED // HOLD"
 space_msg: .asciz "SPACE: PAUSE / RESUME"
-footer: .asciz "PS-003  /  120 SAMPLES  /  LOCAL ONLY  /  N/A = NO VALID DATA"
+footer: .asciz "PS-004  /  120 SAMPLES  /  LOCAL ONLY  /  N/A = NO VALID DATA"
 small_msg: .asciz "Increase window size to see the dashboard."
 axis_pct: .asciz "0-100% / ~120s .. NOW"
 axis_fmt: .asciz "0-%u KiB/s / AUTO"
@@ -19,23 +20,19 @@ disk_read_path: .asciz "\\PhysicalDisk(_Total)\\Disk Read Bytes/sec"
 disk_write_path: .asciz "\\PhysicalDisk(_Total)\\Disk Write Bytes/sec"
 name_cpu: .asciz "01 / PROCESSOR"
 name_ram: .asciz "02 / MEMORY"
-name_gpu: .asciz "03 / GRAPHICS"
+name_gpu: .asciz "03 / GRAPHICS + VRAM"
 name_disk: .asciz "04 / STORAGE"
 name_net: .asciz "05 / NETWORK"
-name_power: .asciz "07 / POWER"
-sub_cpu: .asciz "CPU BUSY / SYSTEM TIMES"
+name_power: .asciz "POWER / BATTERY"
+sub_cpu: .asciz "TOTAL LOAD / SYSTEM TIMES"
 sub_ram: .asciz "PHYSICAL MEMORY LOAD"
-sub_gpu: .asciz "BUSIEST ENGINE / ALL ADAPTERS"
-sub_disk: .asciz "PHYSICAL DISKS / AGGREGATE"
-sub_net: .asciz "ACTIVE HARDWARE ETH / WI-FI"
+sub_gpu: .asciz "BUSIEST HARDWARE ENGINE"
+sub_disk: .asciz "ALL PHYSICAL DISKS"
+sub_net: .asciz "ALL HARDWARE INTERFACES"
 sub_power: .asciz "BATTERY / SYSTEM STATUS"
-name_vram: .asciz "06 / VIDEO MEMORY"
-sub_vram: .asciz "DEDICATED USAGE / ALL ADAPTERS"
 fmt_mem: .asciz "%u.%u / %u.%u GiB"
 fmt_vram: .asciz "%u MiB"
 axis_vram: .asciz "0-%u MiB / AUTO"
-core_label: .asciz "LOGICAL CPU / FIRST 64"
-core_missing: .asciz "CORE DATA N/A"
 ac_online: .asciz "AC ONLINE"
 ac_offline: .asciz "AC OFFLINE"
 ac_unknown: .asciz "POWER STATUS UNKNOWN"
@@ -46,7 +43,6 @@ disk_dev_read_path: .asciz "\\PhysicalDisk(*)\\Disk Read Bytes/sec"
 disk_dev_write_path: .asciz "\\PhysicalDisk(*)\\Disk Write Bytes/sec"
 core_path: .asciz "\\Processor Information(*)\\% Processor Time"
 .p2align 3
-layout_table: .long 0,0,2, 2,0,1, 0,1,1, 1,1,1, 2,1,1, 0,2,2, 2,2,1
 label_read: .asciz "READ"
 label_write: .asciz "WRITE"
 label_rx: .asciz "RECEIVE"
@@ -68,52 +64,93 @@ panels:
 .long 4,5,BLUE,PURPLE
 .quad name_net,sub_net,label_rx,label_tx
 .long 1,0,0,0
-.long 8,-1,PINK,0
-.quad name_vram,sub_vram,0,0
-.long 2,0,0,0
+.zero 64 # reserved descriptor slot
 .long 6,-1,YELLOW,0
 .quad name_power,sub_power,0,0
 .long 0,0,0,0
 .p2align 2
-iid_factory: .long 0x7b7166ec
-.word 0x21c7,0x44ae
-.byte 0xb2,0x1a,0xc9,0xae,0x32,0x1a,0xe3,0x69
+iid_factory: .long 0x770aae78
+.word 0xf26f,0x4dba
+.byte 0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87
 disk_dev_fmt: .asciz "\\\\.\\PhysicalDrive%u"
 .p2align 2
 disk_property_query: .long 0,0,0
 exp_capacity: .asciz "DEDICATED CAPACITY: %u MiB"
-exp_nav_back: .asciz "[TAB] OVERVIEW"
-exp_nav: .asciz "[TAB] DEVICE EXPLORER"
-exp_count_fmt: .asciz "%u ITEMS / %u TOTAL"
 exp_seen: .asciz "DETECTED"
 exp_missing: .asciz "NO CURRENT SAMPLE"
-exp_keys: .asciz "UP/DOWN / PGUP/PGDN"
 exp_limit: .asciz "REGISTRY LIMIT REACHED / RESTART TO RESCAN"
-exp_empty: .asciz "NO DEVICES DETECTED FOR THIS CATEGORY"
 exp_axis_num: .asciz "%u"
 exp_time: .asciz "~120s AGO"
 exp_now: .asciz "NOW"
-exp_tab1: .asciz "1 CPU"
-exp_tab2: .asciz "2 DISK"
-exp_tab3: .asciz "3 NET"
-exp_tab4: .asciz "4 GPU"
 exp_title1: .asciz "01 / LOGICAL PROCESSOR"
-exp_title2: .asciz "02 / PHYSICAL DISK"
-exp_title3: .asciz "03 / NETWORK INTERFACE"
-exp_title4: .asciz "04 / GRAPHICS ADAPTER"
+exp_title2: .asciz "04 / PHYSICAL DISK"
+exp_title3: .asciz "05 / NETWORK INTERFACE"
+exp_title4: .asciz "03 / GRAPHICS ADAPTER"
 exp_util: .asciz "UTILIZATION / %"
-exp_read: .asciz "READ / KiB/s"
-exp_write: .asciz "WRITE / KiB/s"
-exp_rx: .asciz "RECEIVE / KiB/s"
-exp_tx: .asciz "TRANSMIT / KiB/s"
+exp_read: .asciz "READ / THROUGHPUT"
+exp_write: .asciz "WRITE / THROUGHPUT"
+exp_rx: .asciz "RECEIVE / THROUGHPUT"
+exp_tx: .asciz "TRANSMIT / THROUGHPUT"
 exp_gpu: .asciz "BUSIEST ENGINE / %"
-exp_vram: .asciz "DEDICATED USAGE / MiB"
+exp_vram: .asciz "DEDICATED USAGE"
 .p2align 3
-explorer_tabs: .quad exp_tab1,exp_tab2,exp_tab3,exp_tab4
 explorer_titles: .quad exp_title1,exp_title2,exp_title3,exp_title4
 explorer_plot_labels: .quad exp_util,exp_util,exp_read,exp_write,exp_rx,exp_tx,exp_gpu,exp_vram
 explorer_colors: .long LIME,ORANGE,BLUE,PINK
+gpu_overview_load_axis: .asciz "0-100% / ~120s"
+gpu_overview_mem_label: .asciz "DEDICATED VRAM"
+nav_overview: .asciz "00 / OVERVIEW"
+nav_cpu: .asciz "01 / PROCESSOR"
+nav_ram: .asciz "02 / MEMORY"
+nav_power: .asciz "POWER / BATTERY"
+nav_index: .asciz "SYSTEM / DEVICE INDEX"
+nav_cpu_title: .asciz "CPU / LOGICAL PROCESSOR MATRIX"
+nav_cpu_hint: .asciz "SELECT A THREAD TO INSPECT / CLICK AGAIN TO RESET"
+nav_core_fmt: .asciz "THREAD %s"
+nav_cpu_count: .asciz "%u / %u LOGICAL CPU COUNTERS"
+nav_total: .asciz "SYSTEM / TOTAL LOAD"
+nav_thread: .asciz "THREAD / INDIVIDUAL LOAD"
+nav_no_data: .asciz "NO DATA / WAITING FOR PROVIDER"
+nav_scroll: .asciz "UP / DOWN   PGUP / PGDN"
+nav_page: .asciz "%u / %u DEVICES"
+nav_reg_limit: .asciz "REGISTRY LIMIT"
+nav_battery: .asciz "BATTERY"
+nav_power_fmt: .asciz "BATTERY %u%%"
+nav_vram_fmt: .asciz "%u / %u MiB"
+fmt_gib: .asciz "%u.%u GiB"
+topo_fmt: .asciz "CORES %u / LOGICAL %u / SMT %s / SOCKETS %u"
+smt_on: .asciz "ACTIVE"
+smt_off: .asciz "INACTIVE"
+topo_cache_fmt: .asciz "CACHE TOTAL KiB / L1 %u / L2 %u / L3 %u (0=UNREPORTED)"
+topo_numa_fmt: .asciz "NUMA %u / GROUPS %u"
+topo_numa_uptime_fmt: .asciz "NUMA %u / GROUPS %u / UP %uh"
+str_fmt: .asciz "%s"
+capacity_pair_fmt: .asciz "%s / %s"
+capacity_axis_fmt: .asciz "0 - %s / CAPACITY OR PEAK"
+rate_axis_fmt: .asciz "0 - %s / AUTO"
+tick_100: .asciz "100"
+tick_50: .asciz "50"
+tick_0: .asciz "0"
+topo_freq_fmt: .asciz "OS MHz %u / MAX %u"
+topo_freq_only_fmt: .asciz "OS CLOCK %u MHz"
+topo_freq_na: .asciz "CLOCK N/A"
+topo_unknown: .asciz "TOPOLOGY UNAVAILABLE"
+mem_capacity_title: .asciz "PHYSICAL CAPACITY / USED VS AVAILABLE"
+mem_available: .asciz "AVAILABLE"
+mem_commit: .asciz "COMMITTED"
+mem_limit: .asciz "COMMIT LIMIT"
+mem_cache: .asciz "SYSTEM CACHE"
+mem_paged: .asciz "PAGED POOL"
+mem_nonpaged: .asciz "NONPAGED POOL"
+mem_processes: .asciz "SYSTEM PROCESSES"
+.p2align 3
+mem_tile_labels: .quad mem_commit,mem_limit,mem_cache,mem_paged,mem_nonpaged,mem_processes
+perf_offsets: .byte 8,16,48,64,72
 .data
+nav_selected: .long -1
+ui_dpi: .long 96
+area_enabled: .long 1
+nav_thread_id: .long -1
 explorer_category: .long 1
 .p2align 3
 wc: .long 80,3
@@ -172,6 +209,10 @@ ac_state: .zero 4
 registry_count: .zero 4
 registry_overflow: .zero 4
 registry_records: .zero REG_CAP*REG_SIZE
+cpu_mhz: .zero 4
+cpu_max_mhz: .zero 4
+uptime_min: .zero 4
+mem_extra: .zero 32
 snapshot_end:
 .if (snapshot_end-snapshot_begin) != SNAP_BYTES
 .error "Snapshot ABI size mismatch"
@@ -189,6 +230,10 @@ render_snapshot: .zero SNAP_BYTES
 .equ render_registry_count,render_snapshot+(registry_count-snapshot_begin)
 .equ render_registry_overflow,render_snapshot+(registry_overflow-snapshot_begin)
 .equ render_registry_records,render_snapshot+(registry_records-snapshot_begin)
+.equ render_cpu_mhz,render_snapshot+(cpu_mhz-snapshot_begin)
+.equ render_cpu_max_mhz,render_snapshot+(cpu_max_mhz-snapshot_begin)
+.equ render_uptime_min,render_snapshot+(uptime_min-snapshot_begin)
+.equ render_mem_extra,render_snapshot+(mem_extra-snapshot_begin)
 .equ render_ac,render_snapshot+(ac_state-snapshot_begin)
 .p2align 3
 snapshot_lock: .zero 8
@@ -212,9 +257,6 @@ array_buffer: .zero 1048576
 gpu_keys: .zero 32768
 gpu_sums: .zero 16384
 basew: .zero 4
-core_i: .zero 4
-core_x: .zero 4
-core_w: .zero 4
 winw: .zero 4
 winh: .zero 4
 saved_dc: .zero 4
@@ -252,31 +294,83 @@ ptitle: .zero 8
 psub: .zero 8
 label1: .zero 8
 label2: .zero 8
-valbuf: .zero 64
+valbuf: .zero 128
 axisbuf: .zero 64
 
 .p2align 3
-explorer_mode: .zero 4
-explorer_count_value: .zero 4
-explorer_selection: .zero 4
-explorer_first: .zero 4
-explorer_indices: .zero REG_CAP*4
-explorer_row: .zero 4
 explorer_accent: .zero 4
 explorer_record: .zero 8
 explorer_history: .zero 8
 explorer_y: .zero 4
 explorer_height: .zero 4
 explorer_channel: .zero 4
-explorer_short: .zero 96
 
 .p2align 3
 dxgi_count: .zero 4
 .p2align 3
-dxgi_desc: .zero 304
+dxgi_desc: .zero 312
 dxgi_records: .zero 16*112
 cpu_name: .zero 49
 
 disk_dev_pathbuf: .zero 64
 .p2align 3
 disk_property_buf: .zero 1024
+
+.p2align 3
+nav_ids: .zero 132*4
+nav_count: .zero 4
+nav_pos: .zero 4
+nav_first: .zero 4
+nav_rows: .zero 4
+physical_w: .zero 4
+physical_h: .zero 4
+window_dpi: .zero 4
+nav_i: .zero 4
+nav_id: .zero 4
+nav_col: .zero 4
+nav_value: .zero 4
+nav_name: .zero 8
+nav_rec: .zero 8
+nav_x: .zero 4
+nav_y: .zero 4
+nav_w: .zero 4
+nav_h: .zero 4
+nav_matrix_count: .zero 4
+nav_matrix_ids: .zero 64*4
+nav_matrix_keys: .zero 64*4
+nav_matrix_top: .zero 4
+nav_cellw: .zero 4
+nav_cellh: .zero 4
+nav_matrix_rows: .zero 4
+nav_core_total: .zero 4
+nav_clip: .zero 128
+area_points: .zero 122*8
+area_n: .zero 4
+area_i: .zero 4
+area_color: .zero 4
+
+.p2align 3
+topo_valid: .zero 4
+topo_len: .zero 4
+topo_counts:
+topo_cores: .zero 4
+topo_smt: .zero 4
+topo_packages: .zero 4
+topo_numa_count: .zero 4
+topo_groups: .zero 4
+topo_dies: .zero 4
+topo_cache_kib: .zero 12
+.p2align 3
+topo_nodes: .zero 8192
+topo_buffer: .zero 131072
+power_cpu_buffer: .zero 1536
+perf_info: .zero 104
+
+mem_page_w: .zero 4
+mem_page_y: .zero 4
+mem_tile_i: .zero 4
+mem_tile_x: .zero 4
+mem_tile_y: .zero 4
+mem_tile_w: .zero 4
+
+capacity_text: .zero 32

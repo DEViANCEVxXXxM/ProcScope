@@ -20,3 +20,7 @@ EXPORTS
     SetPixelV
     LineTo
     CreatePen
+    Polygon
+    SetMapMode
+    SetWindowExtEx
+    SetViewportExtEx

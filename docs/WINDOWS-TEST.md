@@ -1,16 +1,14 @@
-# Windows validation — v0.3.0
+# Windows validation — v0.4.0
 
-Record Windows version, CPU/GPU, GPU driver, resolution/DPI, number of physical disks and NICs. Do not treat Linux mocks as a Windows pass. Use a normal (non-elevated) account. Build with `.\build.ps1` or use release EXE.
+Run as a normal non-elevated user. Use the bundled EXE or build locally. Record Windows version, screen resolution, DPI, hardware and driver. Linux mock tests are not live Windows validation.
 
-- [ ] Overview opens, shows existing CPU/RAM/GPU/VRAM/disk/network/power values, updates for 2+ minutes.
-- [ ] Tab switches both ways. Click header link. 0 returns to overview; 1–4 select categories. Keyboard and mouse row selection work, arrow/page boundaries clamp.
-- [ ] CPU category shows logical CPU group/index; load one thread or use a normal CPU workload. Individual graph responds, other histories remain distinct. CPU brand shown where CPUID supports it.
-- [ ] Disk category: list expected PDH physical disk instances (not just drive letters). Copy a local file between drives; compare independent read/write with Task Manager. Optional product labels appear or fall back to instance names. No elevation requested.
-- [ ] Network: compare RX/TX for Ethernet/Wi-Fi with Task Manager. Disconnect/reconnect one interface; missing data should create gaps, not jumps from stale byte baselines. Other device histories remain independent. VPN/virtual interfaces excluded by design.
-- [ ] GPU: compare each visible adapter with Task Manager during a real workload. GPU is max observed engine, not sum of all engines. Check adapter label and dedicated capacity; if absent, record counter names/driver. Dedicated usage scale and GPU percent scale are independent. Integrated GPU dedicated memory may be zero or unavailable.
-- [ ] Run with multiple GPUs/disks/NICs when available. Verify category list and independent samples. Devices that disappear retain history with gaps. On >128 session identities, registry capacity warning appears.
-- [ ] Pause for 10 seconds, navigate while paused, resume; no spike from old rate baselines. History shows gap; UI remains responsive.
-- [ ] Resize/minimize/restore, maximize, close repeatedly. At 100%, 125%, 150% DPI note any clipping (DPI not yet implemented). Compare CPU/RAM usage of ProcScope itself while open and minimized, and note any stalled provider or exit delay.
-- [ ] Test provider failures on a machine without supported GPU counters or battery. N/A rather than fabricated values. No crashes.
-
-Attach screenshots and Task Manager comparison when reporting. A live pass remains outstanding for v0.3.
+- [ ] Overview opens with the same permanent sidebar used in every detail page. CPU, RAM, GPU/VRAM, Disk, Network update; no separate legacy mode. Click each overview card and return using Overview/0.
+- [ ] CPU matrix shows numerically ordered IDs (0,2 before 0,10). Compare observed counters / active logical processors with Task Manager. Select a tile, check individual graph, click again to return to total. On Ryzen 3950X, compare 16 vs 32 logical CPUs with Windows; don't infer SMT state from model alone.
+- [ ] Compare CPU physical cores, logical processors, SMT, cache totals, NUMA and socket counts against OS tools; on the known SMT-disabled 3950X configuration expect 16/16 and INACTIVE. Check reported clock and uptime against Windows; clock values need not match effective/boost measurements. Test a machine with SMT enabled and failure/unavailable paths.
+- [ ] Memory page shows available capacity, commit total/limit, system cache, paged/nonpaged pool and process count; compare with Windows Task Manager with differing definitions in mind. Resize and check capacity bar, labels, mini-charts, title/subtitle gap and percentage ticks. Sidebar disk/network sum must reflect write-only/TX-only activity.
+- [ ] Physical GPU list excludes confirmed software adapters (e.g. Microsoft Basic Render Driver). RTX 3090 label, usage, capacity and history are consistent with Task Manager to the extent of differing metric definitions. Two GPU overview plots use different scales.
+- [ ] Disk and network names, read/write and RX/TX histories remain independent. Transfer a file and compare to Task Manager. Check rounded rate axes, missing gaps, selected colors and clipping.
+- [ ] No battery: no battery page, AC status visible. On a laptop with a valid charge sample, page appears and graphs charge. Unknown states are not shown as zero.
+- [ ] Sidebar navigation, Tab, wheel, arrows and page keys work. Resize, minimize, restore, maximize. Try 100/125/150/200% DPI, including moving between displays; inspect fonts, hitboxes, title bar and chart edges.
+- [ ] Pause/resume; missing samples break fills/lines, no artificial spike. Disconnect/reconnect a network interface. Check UI responsiveness and measure own CPU/RAM overhead.
+- [ ] Confirm no external network activity, no admin prompt and no crash on unsupported counters. Close repeatedly. Record results before marking release stable.

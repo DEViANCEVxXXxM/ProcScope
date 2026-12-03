@@ -2,7 +2,7 @@
 .text
 .equ REG_CAP,128
 .equ REG_SIZE,1216
-.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE
+.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44
 .equ SNAP_DWORDS,SNAP_BYTES/4
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
@@ -20,6 +20,12 @@
 .endm
 enter start
     call init_cpu_name
+    mov ecx,0xffff
+    call GetActiveProcessorCount
+    mov [rip+nav_core_total],eax
+    call init_topology
+    mov rcx,-4
+    call SetProcessDpiAwarenessContext
     # INVOKE GetModuleHandleA | 0
     mov rcx, 0
     call GetModuleHandleA
@@ -143,6 +149,10 @@ enter wndproc
     je wm_key
     cmp edx,0x201
     je wm_click
+    cmp edx,0x02e0
+    je wm_dpi
+    cmp edx,0x20a
+    je wm_wheel
     # INVOKE DefWindowProcA | L:96 | L:104 | L:112 | L:120
     mov rcx, qword ptr [rsp+96]
     mov rdx, qword ptr [rsp+104]
@@ -183,10 +193,44 @@ wm_timer:
     mov r8, 0
     call InvalidateRect
     jmp wp_zero
+wm_dpi:
+    mov rax,[rsp+120]
+    mov rcx,[rsp+96]
+    xor edx,edx
+    mov r8d,[rax]
+    mov r9d,[rax+4]
+    mov r10d,[rax+8]
+    sub r10d,r8d
+    mov [rsp+32],r10
+    mov r10d,[rax+12]
+    sub r10d,r9d
+    mov [rsp+40],r10
+    mov qword ptr [rsp+48],0x14
+    call SetWindowPos
+    jmp key_redraw
+wm_wheel:
+    mov eax,[rsp+112]
+    sar eax,16
+    mov ecx,0x26
+    test eax,eax
+    jg wheel_go
+    mov ecx,0x28
+wheel_go:
+    call explorer_key
+    jmp key_redraw
 wm_click:
     mov eax,[rsp+120]
     movsx ecx,ax
     sar eax,16
+    mov [rsp+128],eax
+    imul eax,ecx,96
+    cdq
+    idiv dword ptr [rip+ui_dpi]
+    mov ecx,eax
+    mov eax,[rsp+128]
+    imul eax,96
+    cdq
+    idiv dword ptr [rip+ui_dpi]
     mov edx,eax
     call explorer_click
     test eax,eax
@@ -236,8 +280,8 @@ wm_erase:
     jmp wp_return
 wm_minmax:
     mov rax,[rsp+120]
-    mov dword ptr [rax+24],1080
-    mov dword ptr [rax+28],820
+    mov dword ptr [rax+24],900
+    mov dword ptr [rax+28],700
     jmp wp_zero
 wm_destroy:
     # INVOKE KillTimer | L:96 | 1
@@ -256,6 +300,7 @@ leave
 .include "telemetry.inc"
 .include "registry.inc"
 .include "hardware.inc"
+.include "topology.inc"
 .include "worker.inc"
 .include "ui.inc"
 .include "explorer.inc"

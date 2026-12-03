@@ -1,61 +1,47 @@
 # PROC//SCOPE
 
-**Native system telemetry. Built in x86-64 assembly.**
+**Native hardware telemetry — x86-64 assembly.**
 
-![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-202529?style=flat-square)
-![Assembly](https://img.shields.io/badge/language-x86--64%20Assembly-bdff5b?style=flat-square)
-![Status](https://img.shields.io/badge/status-0.3.0%20experimental-ffa43c?style=flat-square)
+ProcScope is a compact cyberbrutalist Windows hardware monitor. It collects local system metrics and maintains independent device histories in a single executable. The production application is Intel-syntax assembly with direct system DLL imports; there is no CRT, .NET, bundled third-party runtime, driver or network service.
 
-ProcScope is a compact native Windows hardware monitor with a cyberbrutalist interface. The executable is Intel-syntax x86-64 assembly, assembled with LLVM and linked directly to Windows system DLLs. No CRT, .NET, third-party runtime, service or driver is required. Local-only; no external network requests.
+## v0.4.0 — CPU topology & hardware detail
 
-[Русская документация](docs/README.ru.md) · [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [Windows test checklist](docs/WINDOWS-TEST.md)
+One persistent hardware sidebar connects Overview, processor, memory and individual physical disk, network and GPU pages. No legacy overview/explorer toggle remains. Click a card to open the corresponding detail page. The GPU overview combines utilization and dedicated memory in one module with independent scales. A battery page is present only when a valid charge sample is available; AC status remains in the sidebar.
 
-## 0.3.0 — Device Explorer
+- CPU: total utilization, CPUID model, observed counters versus active Windows logical processors, physical cores, active SMT, sockets, NUMA nodes, processor groups, total L1/L2/L3 cache sizes, system uptime and reported current/max MHz. Numerically sorted clickable matrix (up to 64 observed logical processors) with individual mini-charts when space permits.
+- Memory: physical load, used/total/available capacity, capacity bar, commit total/limit, system cache, paged/nonpaged pools and system process count.
+- Graphics: busiest observed engine and dedicated usage per adapter/node; names and capacity matched through DXGI where available. Known software adapters are excluded from the visible hardware list and aggregate GPU metrics. Unclassified adapters are retained.
+- Storage: aggregate and independent disk read/write rate histories; optional product labels.
+- Network: aggregate and independent hardware Ethernet/Wi-Fi RX/TX histories by LUID.
+- Power: battery charge where available and AC status.
 
-The existing seven-panel overview now has a second, interactive device-centric view. Each discovered CPU thread, physical-disk counter instance, hardware network interface and observed GPU adapter/physical node has its own history and selection. GPU utilization and dedicated memory use separate axes. Device names and capacity are queried where supported.
+The UI uses a dark high-contrast palette, proportional display typography and monospace metadata, filled history graphs, rounded rate scales in detail views, responsive logical layout, and per-monitor DPI-aware rendering with fit-down for small windows. The native Windows caption retains system controls and snapping. History is 120 samples, nominally one second apart; provider work adds to the interval. Missing readings appear as N/A or gaps, not fabricated zeroes.
 
-| Subsystem | Overview | Explorer |
-| --- | --- | --- |
-| CPU | Aggregate busy percentage, first 64 logical processor bars | First 64 observed logical CPU instances, history by group/index, CPUID brand |
-| Memory | Physical load, used / total GiB | Overview only |
-| GPU | Busiest observed engine across adapters | Busiest observed engine per PDH adapter/node, DXGI name when matched |
-| VRAM | Sum of observed dedicated usage | Dedicated usage per adapter/node; DXGI capacity where applicable |
-| Storage | Aggregate physical disk read/write | Independent read/write per numbered PDH disk instance; optional product name |
-| Network | Active hardware Ethernet/Wi-Fi totals | Independent RX/TX by LUID, including disconnected hardware interfaces; alias/description |
-| Power | Battery charge or AC status | Overview only |
+Topology is queried once at startup through `GetLogicalProcessorInformationEx(RelationAll)`; cache sizes are aggregate KiB, including separate instruction/data caches. Zero cache size means not reported. SMT `INACTIVE` means no observed core has multiple active threads; it does not establish whether the CPU supports SMT. `CallNtPowerInformation(ProcessorInformation)` provides the mean reported current MHz and maximum reported MaxMhz on supported single-group systems with at most 64 active logical processors. This is not measured effective clock, boost frequency or a promise of real-time precision. `K32GetPerformanceInfo` provides the additional memory/system counters. System cache overlaps available and in-use categories; these metrics must not be summed. Failed queries show N/A or an explicit topology-unavailable state. Sidebar disk/network values are the sum of both channels only when both are valid. Detailed rate and capacity axes use unit-bearing labels, and shared percentage graphs display numeric ticks.
 
-### Controls
+## Run / build
 
-| Input | Action |
-| --- | --- |
-| Tab / click the header link | Toggle Overview and Device Explorer |
-| 0 | Overview |
-| 1 / 2 / 3 / 4 | CPU / Disk / Network / GPU in Explorer |
-| Up / Down | Select device |
-| Page Up / Page Down | Move by a page (15 rows) |
-| Mouse | Click category or device row |
-| Space | Pause / resume collection; insert a gap on resume |
-
-Graphs use 120 chronological samples, roughly one second apart (collection time adds to the interval). An invalid or missing sample is N/A, never fabricated zero. Device histories are retained when a device disappears. Registry slots are session-local and bounded to 128 total devices; an overflow message appears if capacity is exceeded. The UI uses a copied snapshot from the telemetry worker, never querying hardware while drawing.
-
-## Download and run
-
-Target: Windows 10/11 x64. Extract the release ZIP and run `ProcScope.exe`. LLVM is needed only to build from source. The executable is unsigned; verify its SHA-256 or build locally.
-
-**Experimental pre-release.** Versions 0.1 and 0.2 were observed running on a user's Windows system; this confirms the previous UI and counters returned values, not their independent accuracy. Version 0.3 has been cross-built and tested with ABI-compatible API/GDI mocks; the new live device explorer, DXGI and storage metadata calls have not yet been run on Windows. See the checklist before publishing a stable release.
-
-## Build
-
-Install [LLVM](https://github.com/llvm/llvm-project/releases). Requires `clang` and `lld-link`, no Windows SDK import libraries or CRT. Import libraries are generated from supplied `.def` files.
+Target Windows 10 version 1703 or later / Windows 11 x64. Extract this single package. Run `ProcScope.exe` or build from the included source using LLVM (`clang`, `lld-link`). No Windows SDK or CRT is needed to build.
 
 ```powershell
+Get-FileHash .\ProcScope.exe -Algorithm SHA256
 .\build.ps1
 .\ProcScope.exe
 ```
 
-The script checks PATH, the standard LLVM directory and an explicit override (`-LLVMPath 'C:\Program Files\LLVM\bin'`).
+The provided `SHA256.txt` is for the bundled executable, not a local rebuild. The executable is unsigned. The script detects LLVM in PATH, the standard Program Files directory, or `-LLVMPath`.
 
-Linux cross-build and tests:
+| Input | Action |
+| --- | --- |
+| 0 / Home | Overview |
+| 1 | CPU matrix |
+| 2 / 3 / 4 | First available disk / network / GPU |
+| Mouse | Select sidebar entry, overview card, or CPU tile (click selected tile again to return to total CPU) |
+| Up / Down, Tab, mouse wheel | Navigate device entries |
+| PgUp / PgDn | Move a visible page |
+| Space | Pause / resume collection |
+
+## Linux cross-build and verification
 
 ```sh
 sh build.sh
@@ -63,39 +49,20 @@ python3 tests/run_linux.py
 python3 tests/verify_pe.py ProcScope.exe
 ```
 
-C is used only for tests. CI builds the Windows executable and runs these tests; it does not currently execute the Windows GUI.
+The C code in `tests/` is a test harness only. CI cross-builds and executes the actual assembly procedures with Microsoft ABI mocks. It does not execute the Windows GUI. v0.4.0 was cross-built and tested in this way; live Windows rendering, DPI and counter accuracy remain unverified for this release. See [Windows checklist](docs/WINDOWS-TEST.md).
 
-## Source layout
+## Source
 
-```text
-src/main.s          Window, events, UI timer
-src/worker.inc      Worker and synchronized snapshot exchange
-src/telemetry.inc   Aggregate providers, PDH collection
-src/registry.inc    Device keys, two-channel histories, per-device providers
-src/hardware.inc    CPUID, DXGI and optional read-only storage metadata
-src/ui.inc          GDI overview and shared graph renderer
-src/explorer.inc    Category/device navigation and independent plots
-src/data.inc        Snapshot ABI, strings and state
-imports/            System DLL export definitions
-tests/              ABI-compatible mocks and PE checks
-docs/               Architecture and live Windows test checklist
-.github/            CI and issue templates
-```
+- `src/main.s`: window, message loop, input and DPI notifications
+- `src/telemetry.inc`, `src/registry.inc`, `src/hardware.inc`, `src/worker.inc`: provider and snapshot engine
+- `src/topology.inc`: bounded Win64 topology parser and live frequency/memory queries
+- `src/ui.inc`: shared GDI primitives, fonts, graphs, cards and DPI mapping
+- `src/explorer.inc`: unified sidebar, overview layout, CPU matrix, detail layouts
+- `src/data.inc`: bounded state, descriptors, theme strings
+- `imports/`: system DLL import definitions
 
-## Known limitations
+See [Architecture](docs/ARCHITECTURE.md), [Russian documentation](docs/README.ru.md), and [Changelog](CHANGELOG.md). MIT license (confirm attribution before public distribution).
 
-- CPU aggregate uses `GetSystemTimes`, which may report one processor group on systems with more than 64 logical processors. Only the first 64 enumerated PDH logical CPU instances are recorded; group/index keys are stable within the session, not physical-core topology.
-- GPU results depend on WDDM counters and names. The registry uses the observed PDH LUID/physical-node key, not a complete DXGI inventory. Numeric LUID matching supplies DXGI metadata for `phys_0`; on multi-node adapters DXGI capacity is adapter-level and not a per-node budget. Unmatched GPUs retain their system key. Shared memory, temperature and frequency are not yet implemented.
-- Disk keys are full numbered PDH instance names (including volume labels). They are session identities, not hardware serial numbers; a reused or renamed disk instance may not represent the same hardware. Optional storage property query uses access mask zero, never reads/writes sectors, and may fail without elevation. No elevation is requested. It is attempted once per instance; the PDH label remains if unavailable.
-- NIC keys use full LUID, not enumeration order; alias/description text is ASCII with replacement for non-ASCII characters. GPU and disk metadata are also ASCII display strings. Network graphs include Ethernet/Wi-Fi hardware only; no virtual/VPN adapters. Disconnected hardware shows unavailable rates.
-- Fixed 128 registry slots, 120 samples/channel, 1 MiB PDH array buffer, 4096 GPU engine groups, 16 DXGI metadata entries. Old identities remain until restart; registry slots are never reused during the session. Very long keys are rejected. PDH provider failures produce gaps.
-- Time axis is approximate, not timestamped. No stale-time watchdog. A stuck provider can delay exit because the UI joins the worker. GDI backbuffer is recreated per paint. DPI scaling, process monitor, sensors, accurate self-overhead measurements, custom icon and detailed power remain planned.
-- Overview remains the v0.2 layout; new numeric axes and device navigation are in Explorer. See the historical overview concept SVG in docs (not a live screenshot).
+## Limits
 
-## Roadmap
-
-Validate on Windows (multi-GPU, multiple disks and NICs, pause/resume, resize, load comparison); improve dynamic topology/identity and Unicode, DPI, process telemetry, sensor availability and rendering overhead. Keep the application compact without sacrificing correctness.
-
-## License
-
-MIT — see [LICENSE](LICENSE).
+Experimental release. Registry holds 128 session identities; CPU history is limited to 64 observed logical processors. A CPU count mismatch indicates incomplete counters or a topology/configuration difference, not a diagnosis. Device IDs are session-local; PDH disk identifiers do not guarantee stable physical identity across reconfiguration. Hardware APIs may be incomplete on some drivers. GPU classification is available only for matched DXGI adapters. ASCII metadata fallback, no per-process list, temperatures, detailed engine breakdown, custom caption, tray or measured resource overhead yet. Topology refresh requires restart; topology buffers are bounded to 128 KiB, and frequency is unavailable for unsupported/multiple processor groups. DPI and GDI geometry are tested with mocks, not real display hardware. Mini-chart rendering cost has not been measured.

@@ -17,3 +17,6 @@ EXPORTS
     TryAcquireSRWLockExclusive
     CreateFileA
     DeviceIoControl
+    GetActiveProcessorCount
+    GetLogicalProcessorInformationEx
+    K32GetPerformanceInfo

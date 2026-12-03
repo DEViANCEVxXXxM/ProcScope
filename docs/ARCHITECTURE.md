@@ -1,51 +1,25 @@
-# Architecture — 0.3.0
+# Architecture — v0.4.0
 
-## Ownership and flow
+The application is pure Intel-syntax x86-64 assembly using the Win64 ABI and unwind information. LLVM is a build-time requirement only. The PE imports the Windows kernel, UI, GDI, PDH, IP Helper, DWM, DXGI and PowrProf system DLLs. No CRT.
 
-```
-WinAPI / PDH / DXGI -> telemetry worker -> aggregate metrics + device registry
-                                          -> chronological history
-                                          -> published snapshot (SRW lock)
-                                              -> UI private copy (try-lock)
-                                              -> Overview / Device Explorer
-```
+## Data ownership
 
-Worker collection is approximately every 1000 ms plus API execution time. UI polls for changed snapshots every 250 ms, paints only on changes/input/OS requests. The lock protects snapshot copying only. Stop is an event plus worker join. Pause generation prevents publishing data across pause/resume and inserts an explicit gap. No hardware call is made by the renderer. CPU brand is queried once by CPUID at startup.
+The telemetry worker collects WinAPI/PDH data, optional CPUID/DXGI/storage metadata, and maintains a fixed append-only session registry (128 records, 1216 bytes each). Each record stores type, stable session key, display name, two current channels, two 120-entry histories, network baselines, and metadata. GPU software classification is stored at offset 1208 (DXGI flags). Core data uses `group,index` keys; disk keys are numbered PDH instances; network keys are interface LUIDs; graphics keys are LUID/physical node strings. N/A uses signed -1. Registry slots are not recycled during a session. Per-device history retains missing gaps; rates require a valid baseline.
 
-## Snapshot ABI
+The producer publishes a contiguous 160336-byte snapshot under an exclusive SRW lock. The UI attempts a non-blocking copy on a timer, then paints independently. Collection and rendering do not hold the shared lock during API queries or draw calls. The worker waits roughly one second between collections; pause and resume introduce an explicit gap and reset baselines.
 
-The v0.2 aggregate block (4,636 bytes) is preserved: chronological index, sample count, nine current metrics and 9 x 120 signed 32-bit samples, current CPU bars, RAM amounts and AC state. v0.3 appends 8 bytes for registry count/overflow, then 128 records of 1,216 bytes. Total: 160,292 bytes (checked at assembly time). Worker, published and UI each have a copy. Values >= 0 are valid, -1 is missing. Ring slot is shared; each channel writes at the same chronological slot. New records start with all historical samples missing. All existing current values are invalidated before each collection; disconnected records receive gaps instead of being overwritten by another device.
+## CPU topology and supplemental snapshot
 
-| Record offset | Field |
-| ---: | --- |
-| 0 | kind: 1 CPU, 2 disk, 3 network, 4 GPU |
-| 4, 8 | channel 1, channel 2 (signed 32-bit) |
-| 12 | seen in current provider collection (not necessarily valid data) |
-| 16 | bounded key, 96 bytes including NUL |
-| 112, 592 | history channels, 120 x int32 each |
-| 1072, 1080, 1088 | prior NIC RX bytes, TX bytes, monotonic ms |
-| 1096 | previous NIC sample sequence |
-| 1104 | display label, 96 bytes |
-| 1200 | optional DXGI dedicated capacity in MiB (-1 missing for GPU) |
-| 1204 | disk metadata attempt flag |
+`init_topology` is a one-time startup query of `GetLogicalProcessorInformationEx(RelationAll)` using the documented variable-size record header. A 128 KiB bounded buffer is used; malformed records and oversized/failed responses invalidate the result. NUMA IDs are deduplicated, physical cores/packages/groups are counted, and L1/L2/L3 cache sizes are aggregated (including separate instruction/data caches). Topology does not change until restart. Active logical count is from `GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)`. SMT state is activity, not capability. The frequency provider uses `CallNtPowerInformation(ProcessorInformation)` only for a single processor group with 1–64 active logical processors, returning average reported current MHz and max reported maximum MHz. These are OS-reported, not effective clock measurements. Additional `K32GetPerformanceInfo` values are converted from pages to MiB with checked multiplication. The 44-byte supplemental block appended to the existing snapshot contains the clock values, uptime in minutes, commit/cache/pool metrics and system counts. Failed metrics use -1. Provider calls stay in the worker except the immutable startup topology.
 
-Registry keys: exact PDH `group,processor`, numbered PhysicalDisk instance, hexadecimal full NIC LUID, GPU suffix through `_phys_N` (excluding engine). Keys are session-scoped; no persistent hardware identity is claimed. Append-only registry preserves selection and history through enumeration-order changes; no slot recycling. Capacity warning is sticky. Missing counters/oversize arrays are not replaced with fabricated values.
+## Presentation
 
-## Providers
+`render_explorer` is now the only page shell (historical symbol name retained). `nav_build` creates a single ordered list from the immutable UI snapshot: overview, CPU, memory, optional battery, GPU, disk, network. Selection references a registry slot or a static negative page ID. The list is rebuilt without reassigning an existing identity; a hidden/removed static page falls back to overview. Pages share the same sidebar and header. Click, keyboard, wheel and card navigation route to this selection model. The memory page is split into history, capacity bar and six supplemental tiles. Shared percentage graphs have compact numeric ticks, detailed I/O axes use unit-bearing tick labels, and the sidebar sums both valid I/O channels. The CPU matrix includes sparklines when cells are tall enough. The CPU matrix independently orders observed group/index records numerically; individual history uses the selected slot. Active logical processor count is obtained from Windows at startup, and compared with the number of currently observed counters.
 
-- Aggregate CPU uses deltas of GetSystemTimes; core samples from Processor Information wildcard (first 64 logical CPU instances).
-- RAM uses GlobalMemoryStatusEx. Battery and AC use GetSystemPowerStatus.
-- PDH English paths for disk total and wildcard read/write, GPU Engine utilization, GPU Adapter Memory dedicated usage. Array workspace 1 MiB. Per-process engine rates are grouped by full engine identity, summed and capped to 100%, then max per GPU key and across all adapters. VRAM units MiB.
-- DXGI 1.0 factory/adapter enumeration every 15 published sample indices, bounded 16; COM interfaces released. DXGI_ADAPTER_DESC x64 offsets: description 0, dedicated bytes 272, LUID 296. Match numeric high/low LUID for phys_0 only. Adapter-level capacity is not a budget. No D3D device is created.
-- Physical disk metadata is queried once per observed instance using CreateFileA access=0 and IOCTL_STORAGE_QUERY_PROPERTY (StorageDeviceProperty, standard query). Bounded response, validated ProductIdOffset; no data-sector access or elevation. Failure leaves original PDH label.
-- NIC uses GetIfTable2; hardware Ethernet/Wi-Fi, excludes filter interfaces. MIB_IF_ROW2 stride 1352, table offset 8, flags 1152, operational status 1156, type 1128, RX 1208, TX 1280. Individual baselines keyed by LUID; require consecutive up samples and monotonic counters. Rates use actual elapsed milliseconds. Aggregate resets on topology changes. FreeMibTable on success.
+`ui.inc` contains rectangular primitives, clipped metadata, font selection, card composition, axes and the ring-history renderer. A dim polygon fills each contiguous valid run; invalid points split both the fill and the line. Overlaid I/O series use a common axis; detail channels are independent. GPU/VRAM overview occupies one tall card with two separate scales. Known software adapters (DXGI_ADAPTER_FLAG_SOFTWARE) are hidden from hardware navigation and removed from aggregate GPU/VRAM values. Unknown-class devices are retained. Dedicated usage aggregate sums observed per-node MiB values; rounding to whole MiB occurs per node.
 
-## UI
+The program requests per-monitor v2 DPI awareness and handles WM_DPICHANGED with the suggested bounds. GDI maps logical 96-DPI units into a compatible physical bitmap using an anisotropic mapping. On small windows it scales down to preserve minimum layout geometry; hit testing inversely maps physical mouse coordinates. The actual pixel dimensions are used for final BitBlt. Native caption controls are kept. This behavior requires Windows 10 1703+; the real DPI rendering path still needs live validation. The fallback on a failed GDI mapping is 96-DPI layout.
 
-Overview is unchanged from v0.2 apart from navigation. Device Explorer uses four category tabs and 15 rows/page; arrow/page keys and mouse selection. Independent channel scales avoid mixing GPU percent with memory MiB. Rate graphs scale to history maximum (minimum 64 KiB/s); dedicated memory scale includes available DXGI capacity. Invalid points split lines. Fixed percentages 0–100. GDI double buffering and system caption buttons. Min tested client 1020 x 750 (mocked geometry); no DPI scaling yet.
+## Tests and limitations
 
-## Verification
-
-`tests/run_linux.py` assembles actual routines for Linux, omitting COFF unwind directives, and links Microsoft x64 ABI mocks. It checks numeric telemetry, registry identity and bounds, reorder/removal, DXGI LUID matching, disk metadata, snapshot/control flow, Explorer hit testing and GDI call geometry. This is not a Windows execution test, concurrency stress test, real sensor validation or visual snapshot. `tests/verify_pe.py` checks PE32+ AMD64 GUI, ASLR/NX and system DLL imports. See WINDOWS-TEST.md.
-
-API references: [PDH wildcard arrays](https://learn.microsoft.com/windows/win32/api/pdh/nf-pdh-pdhgetformattedcounterarrayw), [DXGI adapter descriptor](https://learn.microsoft.com/windows/win32/api/dxgi/ns-dxgi-dxgi_adapter_desc), [storage descriptor](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntddstor/ns-ntddstor-_storage_device_descriptor).
+`tests/run_linux.py` strips Windows object metadata from the same assembly modules and links them against ABI-compatible mocks; C is not shipped as part of the runtime. Tests cover existing telemetry, counter reset and gap handling, registry bounds and identity, DXGI metadata and software exclusion, navigation and area polygon bounds, dense 64-thread sorting, simulated DPI geometry. PE checks verify machine, GUI subsystem, import allowlist, ASLR/NX and lack of CLR header. These do not validate real GDI rasterization, actual counters, Windows scheduling or long-run resource usage. See Windows checklist.

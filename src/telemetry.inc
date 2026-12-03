@@ -89,6 +89,8 @@ clear_values:
     jnz clear_values
     call sample_cpu
     call sample_ram
+    call sample_cpu_extra
+    call sample_memory_extra
     call sample_disk
     call sample_net
     call sample_power
@@ -527,6 +529,7 @@ enter sample_gpu
     div ecx
     mov [rip+values+28],eax
     call registry_gpu_engines
+    call hardware_gpu_total
  gpu_done:
 leave
 enter sample_vram
@@ -561,6 +564,7 @@ enter sample_vram
     cmp r8,0x7fffffff
     ja vram_done
     mov [rip+values+32],r8d
+    call hardware_vram_total
  vram_done:
 leave
 enter sample_cores

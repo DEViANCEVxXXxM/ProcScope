@@ -1,11 +1,11 @@
 # GDI double-buffered immediate mode UI; no system controls or CRT.
-.equ BG, 0x00141411
-.equ SURFACE, 0x00201e1b
-.equ GRID, 0x00413a33
+.equ BG, 0x00101210
+.equ SURFACE, 0x001d201b
+.equ GRID, 0x00414c40
 .equ WHITE, 0x00e9efed
 .equ MUTED, 0x00a3a6a0
-.equ INK, 0x00141411
-.equ LIME, 0x005bffbd
+.equ INK, 0x00101210
+.equ LIME, 0x0045ffc7
 .equ CYAN, 0x00f4e948
 .equ PINK, 0x00bd61ff
 .equ ORANGE, 0x003ca4ff
@@ -61,14 +61,14 @@ enter init_fonts
     mov qword ptr [rsp+80], rax
     mov rax, 5
     mov qword ptr [rsp+88], rax
-    mov rax, 0x31
+    mov rax, 0x22
     mov qword ptr [rsp+96], rax
-    lea rax, [rip+mono]
+    lea rax, [rip+displayface]
     mov qword ptr [rsp+104], rax
     call CreateFontA
     mov [rip+font_medium],rax
     # INVOKE CreateFontA | -37 | 0 | 0 | 0 | 800 | 0 | 0 | 0 | 1 | 0 | 0 | 5 | 0x31 | @mono
-    mov rcx, -37
+    mov rcx, -42
     mov rdx, 0
     mov r8, 0
     mov r9, 0
@@ -88,9 +88,9 @@ enter init_fonts
     mov qword ptr [rsp+80], rax
     mov rax, 5
     mov qword ptr [rsp+88], rax
-    mov rax, 0x31
+    mov rax, 0x22
     mov qword ptr [rsp+96], rax
-    lea rax, [rip+mono]
+    lea rax, [rip+displayface]
     mov qword ptr [rsp+104], rax
     call CreateFontA
     mov [rip+font_big],rax
@@ -164,8 +164,10 @@ enter draw_text
 leave
 enter paint_dashboard
     mov eax,[rip+clientrect+8]
+    mov [rip+physical_w],eax
     mov [rip+winw],eax
     mov eax,[rip+clientrect+12]
+    mov [rip+physical_h],eax
     mov [rip+winh],eax
     cmp dword ptr [rip+winw],0
     jle paint_done
@@ -205,6 +207,7 @@ render_frame:
     mov rcx, qword ptr [rip+drawdc]
     call SaveDC
     mov [rip+saved_dc],eax
+    call setup_ui_scale
     # INVOKE GetStockObject | 18 # DC_BRUSH
     mov rcx, 18 # DC_BRUSH
     call GetStockObject
@@ -235,53 +238,7 @@ render_frame:
     jl small_window
     cmp dword ptr [rip+winh],750
     jl small_window
-    cmp dword ptr [rip+explorer_mode],0
-    je overview_layout
     call render_explorer
-    jmp frame_footer
-overview_layout:
-    mov eax,[rip+winw]
-    sub eax,64
-    xor edx,edx
-    mov ecx,3
-    div ecx
-    mov [rip+basew],eax
-    mov eax,[rip+winh]
-    sub eax,166
-    xor edx,edx
-    mov ecx,3
-    div ecx
-    mov [rip+cardh],eax
-    mov dword ptr [rip+panel_no],0
-panel_loop:
-    mov eax,[rip+panel_no]
-    imul eax,12
-    lea rdx,[rip+layout_table]
-    add rdx,rax
-    mov eax,[rip+basew]
-    add eax,12
-    imul eax,[rdx]
-    add eax,20
-    mov [rip+card_x],eax
-    mov eax,[rip+cardh]
-    add eax,12
-    imul eax,[rdx+4]
-    add eax,96
-    mov [rip+cy],eax
-    mov eax,[rip+basew]
-    add eax,12
-    imul eax,[rdx+8]
-    sub eax,12
-    mov [rip+cardw],eax
-    mov eax,[rip+panel_no]
-    shl rax,6
-    lea rcx,[rip+panels]
-    add rax,rcx
-    mov [rip+panel],rax
-    call render_panel
-    inc dword ptr [rip+panel_no]
-    cmp dword ptr [rip+panel_no],7
-    jb panel_loop
     jmp frame_footer
 small_window:
     # INVOKE select_font | Q:font_medium
@@ -329,8 +286,8 @@ blit_frame:
     mov rcx, qword ptr [rip+paintdc]
     mov rdx, 0
     mov r8, 0
-    mov r9d, dword ptr [rip+winw]
-    mov eax, dword ptr [rip+winh]
+    mov r9d, dword ptr [rip+physical_w]
+    mov eax, dword ptr [rip+physical_h]
     mov qword ptr [rsp+32], rax
     mov rax, qword ptr [rip+backdc]
     mov qword ptr [rsp+40], rax
@@ -373,7 +330,7 @@ enter render_header
     call select_font
     # INVOKE draw_text | 40 | 13 | @brand | WHITE
     mov rcx, 40
-    mov rdx, 13
+    mov rdx, 6
     lea r8, [rip+brand]
     mov r9, WHITE
     call draw_text
@@ -382,7 +339,7 @@ enter render_header
     call select_font
     # INVOKE draw_text | 43 | 57 | @tagline | MUTED
     mov rcx, 43
-    mov rdx, 57
+    mov rdx, 65
     lea r8, [rip+tagline]
     mov r9, MUTED
     call draw_text
@@ -432,15 +389,6 @@ paused_header:
 header_sub:
     mov rcx,[rip+font_small]
     call select_font
-    mov ecx,510
-    mov edx,57
-    lea r8,[rip+exp_nav]
-    cmp dword ptr [rip+explorer_mode],0
-    je header_nav_text
-    lea r8,[rip+exp_nav_back]
-header_nav_text:
-    mov r9d,LIME
-    call draw_text
     # INVOKE select_font | Q:font_small
     mov rcx, qword ptr [rip+font_small]
     call select_font
@@ -512,13 +460,12 @@ enter render_panel
     mov rax, SURFACE
     mov qword ptr [rsp+32], rax
     call rect
-    # INVOKE rect | D:ix | D:iy | D:iw | 30 | D:color1
-    mov ecx, dword ptr [rip+ix]
-    mov edx, dword ptr [rip+iy]
-    mov r8d, dword ptr [rip+iw]
-    mov r9, 30
-    mov eax, dword ptr [rip+color1]
-    mov qword ptr [rsp+32], rax
+    mov ecx,[rip+ix]
+    mov edx,[rip+iy]
+    mov r8d,5
+    mov r9d,30
+    mov eax,[rip+color1]
+    mov [rsp+32],rax
     call rect
     mov eax,[rip+card_x]
     add eax,12
@@ -533,7 +480,7 @@ enter render_panel
     mov ecx, dword ptr [rip+tx]
     mov edx, dword ptr [rip+ty]
     mov r8, qword ptr [rip+ptitle]
-    mov r9, INK
+    mov r9d,[rip+color1]
     call draw_text
     add dword ptr [rip+ty],31
     # INVOKE select_font | Q:font_small
@@ -544,7 +491,11 @@ enter render_panel
     mov edx, dword ptr [rip+ty]
     mov r8, qword ptr [rip+psub]
     mov r9, MUTED
-    call draw_text
+    mov eax,[rip+cardw]
+    sub eax,24
+    shr eax,3
+    mov [rsp+32],rax
+    call text_clipped
     # Two channels share one scale. Single metric uses a prominent value.
     add dword ptr [rip+ty],19
     cmp dword ptr [rip+rateflag],1
@@ -618,8 +569,18 @@ panel_graph:
     mov eax,[rip+cardw]
     sub eax,24
     mov [rip+gw],eax
+    cmp dword ptr [rip+rateflag],0
+    jne panel_tick_margin_done
+    add dword ptr [rip+gx],40
+    sub dword ptr [rip+gw],40
+panel_tick_margin_done:
     mov eax,[rip+cardh]
     sub eax,140
+    cmp dword ptr [rip+metric1],7
+    jne panel_graph_height
+    sub eax,24
+    shr eax,1
+panel_graph_height:
     mov [rip+gh],eax
     # INVOKE rect | D:gx | D:gy | D:gw | D:gh | BG
     mov ecx, dword ptr [rip+gx]
@@ -692,17 +653,28 @@ scale_round:
     shl eax,cl
     mov [rip+scale],eax
  draw_series:
+    cmp dword ptr [rip+rateflag],0
+    jne panel_ticks_done
+    call panel_percent_ticks
+panel_ticks_done:
+    mov dword ptr [rip+area_enabled],1
     # INVOKE graph_series | D:metric1 | D:color1
     mov ecx, dword ptr [rip+metric1]
     mov edx, dword ptr [rip+color1]
     call graph_series
     cmp dword ptr [rip+metric2],-1
     je graph_footer
+    mov dword ptr [rip+area_enabled],0
     # INVOKE graph_series | D:metric2 | D:color2
     mov ecx, dword ptr [rip+metric2]
     mov edx, dword ptr [rip+color2]
     call graph_series
  graph_footer:
+    cmp dword ptr [rip+metric1],7
+    jne panel_normal_footer
+    call gpu_overview_extra
+    jmp panel_done
+panel_normal_footer:
     mov eax,[rip+cy]
     add eax,[rip+cardh]
     sub eax,24
@@ -713,13 +685,12 @@ scale_round:
     cmp dword ptr [rip+rateflag],0
     je percent_axis
     # INVOKE wsprintfA | @axisbuf | @axis_fmt | D:scale
-    lea rcx, [rip+axisbuf]
-    lea rdx, [rip+axis_fmt]
-    cmp dword ptr [rip+rateflag],2
-    jne axis_units
-    lea rdx,[rip+axis_vram]
-axis_units:
-    mov r8d, dword ptr [rip+scale]
+    mov eax,[rip+scale]
+    mov edx,[rip+rateflag]
+    call format_value_raw
+    lea rcx,[rip+axisbuf]
+    lea rdx,[rip+rate_axis_fmt]
+    lea r8,[rip+valbuf]
     call wsprintfA
     # INVOKE draw_text | D:tx | D:ty | @axisbuf | MUTED
     mov ecx, dword ptr [rip+tx]
@@ -751,10 +722,7 @@ enter format_value_raw
     je format_percent
     cmp dword ptr [rsp+96],2
     jne format_rate
-    lea rcx,[rip+valbuf]
-    lea rdx,[rip+fmt_vram]
-    mov r8d,eax
-    call wsprintfA
+    call format_capacity
     jmp format_done
 format_rate:
     cmp eax,1024
@@ -820,6 +788,11 @@ graph_series:
 enter graph_series_ptr
     mov [rsp+96],rcx
     mov [rsp+104],edx
+    cmp dword ptr [rip+area_enabled],0
+    je series_no_area
+    mov rcx,[rsp+96]
+    call graph_area
+series_no_area:
     xor ecx,ecx
     mov edx,2
     mov r8d,[rsp+104]
@@ -924,7 +897,7 @@ leave
 # Secondary context without mixing units on a graph.
 enter render_extra
     cmp dword ptr [rip+metric1],0
-    je extra_core
+    je extra_done
     cmp dword ptr [rip+metric1],1
     je extra_ram
     cmp dword ptr [rip+metric1],6
@@ -983,69 +956,73 @@ extra_ac_text:
     mov r9d,MUTED
     call draw_text
     jmp extra_done
-extra_core:
-    mov rcx,[rip+font_small]
-    call select_font
-    mov ecx,[rip+tx]
-    add ecx,175
-    mov [rip+core_x],ecx
-    mov edx,[rip+ty]
-    sub edx,3
-    lea r8,[rip+core_label]
-    cmp dword ptr [rip+render_core_count],0
-    jne extra_core_title
-    lea r8,[rip+core_missing]
-extra_core_title:
-    mov r9d,MUTED
-    call draw_text
-    mov ecx,[rip+render_core_count]
-    test ecx,ecx
-    jz extra_done
-    mov eax,[rip+cardw]
-    sub eax,201
-    xor edx,edx
-    div ecx
-    cmp eax,24
-    jbe core_width
-    mov eax,24
-core_width:
-    mov [rip+core_w],eax
-    mov dword ptr [rip+core_i],0
-core_bar_loop:
-    mov ecx,[rip+core_x]
-    mov edx,[rip+ty]
-    add edx,16
-    mov r8d,[rip+core_w]
-    dec r8d
-    mov r9d,23
-    mov qword ptr [rsp+32],GRID
-    call rect
-    lea rax,[rip+render_core_values]
-    mov ecx,[rip+core_i]
-    mov eax,[rax+rcx*4]
-    test eax,eax
-    js core_bar_next
-    imul eax,23
-    xor edx,edx
-    mov ecx,100
-    div ecx
-    test eax,eax
-    jz core_bar_next
-    mov r9d,eax
-    mov edx,[rip+ty]
-    add edx,39
-    sub edx,eax
-    mov ecx,[rip+core_x]
-    mov r8d,[rip+core_w]
-    dec r8d
-    mov qword ptr [rsp+32],LIME
-    call rect
-core_bar_next:
-    mov eax,[rip+core_w]
-    add [rip+core_x],eax
-    inc dword ptr [rip+core_i]
-    mov eax,[rip+core_i]
-    cmp eax,[rip+render_core_count]
-    jb core_bar_loop
 extra_done:
+leave
+
+# Per-monitor DPI logical layout, fit down only if needed to preserve minimum UI geometry.
+enter setup_ui_scale
+    mov rcx,[rip+window]
+    call GetDpiForWindow
+    test eax,eax
+    jnz dpi_valid
+    mov eax,96
+dpi_valid:
+    mov [rip+window_dpi],eax
+    mov [rsp+96],eax
+    mov eax,[rip+physical_w]
+    imul eax,96
+    xor edx,edx
+    mov ecx,1020
+    div ecx
+    cmp eax,[rsp+96]
+    cmova eax,[rsp+96]
+    mov [rsp+96],eax
+    mov eax,[rip+physical_h]
+    imul eax,96
+    xor edx,edx
+    mov ecx,750
+    div ecx
+    cmp eax,[rsp+96]
+    cmova eax,[rsp+96]
+    cmp eax,48
+    jae dpi_fit
+    mov eax,48
+dpi_fit:
+    mov [rip+ui_dpi],eax
+    mov rcx,[rip+drawdc]
+    mov edx,8
+    call SetMapMode
+    test eax,eax
+    jz dpi_fallback
+    mov rcx,[rip+drawdc]
+    mov edx,96
+    mov r8d,96
+    xor r9d,r9d
+    call SetWindowExtEx
+    test eax,eax
+    jz dpi_fallback
+    mov rcx,[rip+drawdc]
+    mov edx,[rip+ui_dpi]
+    mov r8d,edx
+    xor r9d,r9d
+    call SetViewportExtEx
+    test eax,eax
+    jz dpi_fallback
+    mov eax,[rip+physical_w]
+    imul eax,96
+    xor edx,edx
+    div dword ptr [rip+ui_dpi]
+    mov [rip+winw],eax
+    mov eax,[rip+physical_h]
+    imul eax,96
+    xor edx,edx
+    div dword ptr [rip+ui_dpi]
+    mov [rip+winh],eax
+    jmp dpi_done
+dpi_fallback:
+    mov rcx,[rip+drawdc]
+    mov edx,1
+    call SetMapMode
+    mov dword ptr [rip+ui_dpi],96
+dpi_done:
 leave
