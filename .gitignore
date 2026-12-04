@@ -10,3 +10,10 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local diagnostics and generated traces
+*.etl
+*.evtx
+*.log
+/SHA256.txt
+/FILE-SHA256.txt

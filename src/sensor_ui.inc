@@ -3,11 +3,20 @@ enter render_sensor_page
     mov eax,[rip+winw]
     sub eax,320
     mov [rsp+96],eax
-    R 300,96,eax,34,YELLOW
+    R 300,96,eax,34,SURFACE
+    R 300,96,3,34,YELLOW
     F medium
-    T 312,102,sensor_title,INK
+    T 312,102,sensor_title,YELLOW
     F small
-    T 312,140,sensor_sub,MUTED
+    # Same snapshot, independent providers: no adapter identity inference.
+    mov eax,[rip+render_values+28]
+    xor edx,edx
+    call format_value_raw
+    lea rcx,[rip+axisbuf]
+    lea rdx,[rip+sensor_sub]
+    lea r8,[rip+valbuf]
+    call wsprintfA
+    T 312,140,axisbuf,MUTED
     mov eax,[rip+render_sensors+28]
     call format_capacity
     lea rcx,[rip+axisbuf]
@@ -81,21 +90,39 @@ enter render_sensor_page
     inc dword ptr [rsp+112]
     cmp dword ptr [rsp+112],6
     jb sensor_tile_loop
+    mov eax,[rip+winh]
+    sub eax,750
+    xor ecx,ecx
+    test eax,eax
+    cmovs eax,ecx
+    mov ecx,140
+    cmp eax,ecx
+    cmovg eax,ecx
+    mov [rip+sensor_extra_h],eax
     call render_sensor_histories
-    R 300,566,[rsp+96],82,SURFACE
+    mov edx,[rip+sensor_extra_h]
+    add edx,566
+    R 300,edx,[rsp+96],82,SURFACE
     F medium
-    T 312,574,disk_sensor_label,ORANGE
+    mov edx,[rip+sensor_extra_h]
+    add edx,574
+    T 312,edx,disk_sensor_label,ORANGE
     F small
     lea r8,[rip+disk_sensor_off_text]
     cmp dword ptr [rip+disk_sensor_on],0
     je 1f
     lea r8,[rip+disk_sensor_on_text]
 1:  mov ecx,312
-    mov edx,600
+    mov edx,[rip+sensor_extra_h]
+    add edx,600
     mov r9d,WHITE
     call draw_text
-    T 312,620,disk_sensor_note,MUTED
-    T 312,660,sensor_studio_hint,MUTED
+    mov edx,[rip+sensor_extra_h]
+    add edx,620
+    T 312,edx,disk_sensor_note,MUTED
+    mov edx,[rip+sensor_extra_h]
+    add edx,660
+    T 312,edx,sensor_studio_hint,MUTED
 leave
 # Compact sensor history panels. Independent #0 identity, no fake join to DXGI.
 enter render_sensor_histories
@@ -110,7 +137,9 @@ sensor_hist_plot:
     imul eax,[rsp+104]
     add eax,300
     mov [rsp+108],eax
-    R [rsp+108],360,[rsp+96],194,SURFACE
+    mov r9d,[rip+sensor_extra_h]
+    add r9d,194
+    R [rsp+108],360,[rsp+96],r9d,SURFACE
     F small
     mov ecx,[rsp+108]
     add ecx,10
@@ -128,7 +157,9 @@ sensor_hist_plot:
     mov eax,[rsp+96]
     sub eax,72
     mov [rip+gw],eax
-    mov dword ptr [rip+gh],122
+    mov eax,[rip+sensor_extra_h]
+    add eax,122
+    mov [rip+gh],eax
     R [rip+gx],[rip+gy],[rip+gw],[rip+gh],BG
     mov eax,[rsp+104]
     imul eax,480
@@ -159,7 +190,8 @@ sensor_hist_plot:
 sensor_hist_grid:
     mov dword ptr [rsp+120],0
 sensor_hist_axis:
-    mov eax,120
+    mov eax,[rip+gh]
+    sub eax,2
     imul eax,[rsp+120]
     shr eax,1
     add eax,400
@@ -184,20 +216,22 @@ sensor_hist_axis:
     mov rcx,[rsp+112]
     mov edx,PINK
     call graph_series_ptr
-    T [rip+gx],532,sensor_hist_time,MUTED
+    mov edx,[rip+sensor_extra_h]
+    add edx,532
+    T [rip+gx],edx,sensor_hist_time,MUTED
     inc dword ptr [rsp+104]
     cmp dword ptr [rsp+104],2
     jb sensor_hist_plot
 leave
 .section .rdata,"dr"
-nav_sensors: .asciz "06 / SENSORS"
+nav_sensors: .asciz "Sensors"
 sensor_hist_temp: .asciz "GPU TEMP #0 / HISTORY"
 sensor_hist_power: .asciz "GPU POWER #0 / HISTORY"
 sensor_hist_time: .asciz "~120s AGO / NOW"
 sensor_studio_hint: .asciz "H: OVERLAY STUDIO / O: TOGGLE HUD"
-sensor_title: .asciz "06 / HARDWARE SENSORS"
-sensor_sub: .asciz "SOURCE / NVIDIA NVML"
-sensor_identity_fmt: .asciz "NVML #0 / FB USED %s / SEPARATE ADAPTER INDEX"
+sensor_title: .asciz "Hardware sensors"
+sensor_sub: .asciz "PDH ENGINE (SYSTEM) %s / NVML #0 BELOW"
+sensor_identity_fmt: .asciz "NVML #0 / FB USED %s / INDEPENDENT DEVICE INDEX"
 sensor_count_label: .asciz "GPU #0 / NVML LOAD"
 sensor_temperature_label: .asciz "GPU #0 / TEMPERATURE"
 sensor_power_label: .asciz "GPU #0 / POWER"
@@ -217,4 +251,9 @@ hud_keys_hint2: .asciz "CTRL+SHIFT+P: PRESET / K: CORNER / A: ALPHA (SAME MODIFI
 .p2align 3
 sensor_labels: .quad sensor_count_label,sensor_temperature_label,sensor_power_label,sensor_graphics_label,sensor_memory_label,sensor_fan_label
 sensor_formats: .quad fmt_pct,disk_temp_fmt,sensor_power_fmt,sensor_mhz_fmt,sensor_mhz_fmt,fmt_pct
+.text
+
+.bss
+.p2align 2
+sensor_extra_h: .zero 4
 .text

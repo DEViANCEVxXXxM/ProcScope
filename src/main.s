@@ -77,6 +77,7 @@ enter start
     jz startup_fail
     mov [rip+window],rax
     call fit_start_window
+    call app_state_load
     call init_background
     call restart_resume
     call profile_mark_clean
@@ -100,10 +101,8 @@ enter start
     lea r8,[rsp+96]
     mov r9d,4
     call DwmSetWindowAttribute
-    # INVOKE ShowWindow | Q:window | 5
-    mov rcx, qword ptr [rip+window]
-    mov rdx, 5
-    call ShowWindow
+    call app_state_restore
+    call app_state_begin
     # INVOKE UpdateWindow | Q:window
     mov rcx, qword ptr [rip+window]
     call UpdateWindow
@@ -206,6 +205,8 @@ enter wndproc
     je wm_click
     cmp edx,0x202
     je wm_release
+    cmp edx,0x232 # WM_EXITSIZEMOVE
+    je wm_save_placement
     cmp edx,0x215
     je wm_capture_changed
     cmp edx,0x02e0
@@ -485,7 +486,11 @@ wm_size:
     jne key_redraw
     call free_frame_buffers
     jmp wp_zero
+wm_save_placement:
+    call app_state_save
+    jmp wp_zero
 wm_close:
+    call app_state_save
     cmp dword ptr [rip+close_to_tray],0
     je close_now
     cmp dword ptr [rip+tray_ready],0
@@ -548,4 +553,5 @@ mouse_logical:
 .include "lifecycle.inc"
 .include "unicode.inc"
 .include "window_layout.inc"
+.include "app_state.inc"
 .include "data.inc"

@@ -1,11 +1,16 @@
 # UI-owned profile. Registry writes on changed user actions, or explicit Save Now.
 # Versioned binary, all fields validated before commit, never auto-enable HUD.
 enter profile_load
+    mov dword ptr [rsp+104],0
+profile_load_try:
     mov dword ptr [rsp+96],40
     mov rcx,-2147483647 # HKCU sign extended
     lea rdx,[rip+profile_key]
     lea r8,[rip+profile_value]
-    mov r9d,8 # RRF_RT_REG_BINARY
+    cmp dword ptr [rsp+104],0
+    je 2f
+    lea r8,[rip+profile_value_v1]
+2:  mov r9d,8 # RRF_RT_REG_BINARY
     mov qword ptr [rsp+32],0
     lea rax,[rip+profile_input]
     mov [rsp+40],rax
@@ -13,14 +18,18 @@ enter profile_load
     mov [rsp+48],rax
     call RegGetValueA
     test eax,eax
-    jnz profile_load_done
+    jnz profile_load_fallback
     cmp dword ptr [rsp+96],40
-    jne profile_load_done
+    jne profile_load_fallback
     lea rcx,[rip+profile_input]
     call profile_validate
     test eax,eax
-    jz profile_load_done
-    lea rdx,[rip+profile_input]
+    jz profile_load_fallback
+    cmp dword ptr [rsp+104],0
+    je 2f
+    test dword ptr [rip+profile_input+8],0x4000
+    jnz profile_load_done
+2:  lea rdx,[rip+profile_input]
     lea r8,[rip+profile]
     mov ecx,10
 1:  mov eax,[rdx]
@@ -29,6 +38,12 @@ enter profile_load
     add r8,4
     dec ecx
     jnz 1b
+    jmp profile_load_done
+profile_load_fallback:
+    cmp dword ptr [rsp+104],0
+    jne profile_load_done
+    mov dword ptr [rsp+104],1
+    jmp profile_load_try
 profile_load_done:
     call hud_normalize_profile
     call profile_mark_clean
@@ -42,8 +57,10 @@ profile_validate:
     ja 1f
     cmp dword ptr [rcx+8],1
     jb 1f
-    cmp dword ptr [rcx+8],0x3fff
+    cmp dword ptr [rcx+8],0x7fff
     ja 1f
+    test dword ptr [rcx+8],0x3fff
+    jz 1f
     cmp dword ptr [rcx+12],3
     ja 1f
     cmp dword ptr [rcx+16],255
@@ -110,23 +127,39 @@ enter profile_autosave
 profile_auto_done:
 leave
 hud_normalize_profile:
-    and dword ptr [rip+hud_mask],0x1eff
-    cmp dword ptr [rip+hud_preset],0
+    # Legacy Dense (4) maps to Full; keep the user's mask.
+    cmp dword ptr [rip+hud_preset],4
     jne 1f
-    and dword ptr [rip+hud_mask],3
-1:  cmp dword ptr [rip+hud_mask],0
+    mov dword ptr [rip+hud_preset],3
+1:  and dword ptr [rip+hud_mask],0x5eff
+    cmp dword ptr [rip+hud_preset],0
     jne 2f
-    mov dword ptr [rip+hud_mask],3
-2:  ret
+    and dword ptr [rip+hud_mask],0x4003
+2:  test dword ptr [rip+hud_mask],0x1eff
+    jne 3f
+    or dword ptr [rip+hud_mask],3
+3:  ret
 hud_apply_preset:
     mov eax,[rip+hud_preset]
     lea rdx,[rip+studio_masks]
     mov eax,[rdx+rax*4]
+    mov ecx,[rip+hud_mask]
+    and ecx,0x4000
+    or eax,ecx
     mov [rip+hud_mask],eax
     ret
+# Shared geometry for actual HUD, preview and monitor position map.
 hud_dimensions:
+    mov dword ptr [rip+hud_logical_w],264
     cmp dword ptr [rip+hud_preset],0
     jne 9f
+    mov eax,[rip+hud_mask]
+    and eax,3
+    mov ecx,176
+    cmp eax,3
+    jne 8f
+    mov ecx,248
+8:  mov [rip+hud_logical_w],ecx
     mov dword ptr [rip+hud_logical_h],24
     ret
 9:  mov eax,[rip+hud_mask]
@@ -138,58 +171,36 @@ hud_dimensions:
     and eax,edx
     inc ecx
     jmp 1b
-2:  cmp dword ptr [rip+hud_preset],4
-    jne 4f
-    lea eax,[ecx+2]
-    xor edx,edx
-    mov ecx,3
-    div ecx
-    imul ecx,eax,36
-    jmp 5f
-4:  inc ecx
+2:  # Compact uses two columns for its default four metrics. Custom
+    # masks with longer labels use the same flat rows as Advanced/Full.
+    cmp dword ptr [rip+hud_preset],1
+    jne 3f
+    test dword ptr [rip+hud_mask],0x1ef0
+    jnz 3f
+    inc ecx
     shr ecx,1
-    imul ecx,48
-5:
-    add ecx,38
+3:  imul ecx,20
+    add ecx,8
     cmp dword ptr [rip+frame_on],0
-    je 3f
-    add ecx,104
-3:  mov [rip+hud_logical_h],ecx
+    je 4f
+    add ecx,42
+    cmp dword ptr [rip+hud_preset],1
+    je 4f
+    add ecx,42
+4:  mov [rip+hud_logical_h],ecx
     ret
-# Single source of truth for HUD and preview. ECX/EDX logical origin.
+# Same renderer for HUD and preview. No title, tiles or duplicate bars.
 enter render_hud_card
     mov [rip+hud_origin_x],ecx
     mov [rip+hud_origin_y],edx
     call hud_dimensions
+    R [rip+hud_origin_x],[rip+hud_origin_y],[rip+hud_logical_w],[rip+hud_logical_h],BG
     cmp dword ptr [rip+hud_preset],0
     jne hud_card_full
     call render_hud_line
     jmp hud_card_done
 hud_card_full:
-    R [rip+hud_origin_x],[rip+hud_origin_y],360,[rip+hud_logical_h],BG
-    R [rip+hud_origin_x],[rip+hud_origin_y],4,[rip+hud_logical_h],LIME
-    F medium
-    mov ecx,[rip+hud_origin_x]
-    add ecx,12
-    mov edx,[rip+hud_origin_y]
-    add edx,4
-    T ecx,edx,studio_brand,WHITE
-    F small
-    mov ecx,[rip+hud_origin_x]
-    add ecx,274
-    mov edx,[rip+hud_origin_y]
-    add edx,8
-    lea r8,[rip+studio_live]
-    cmp dword ptr [rip+paused],0
-    je 1f
-    lea r8,[rip+studio_paused]
-1:  mov r9d,LIME
-    call draw_text
-    mov ecx,[rip+hud_origin_x]
-    add ecx,10
-    mov edx,[rip+hud_origin_y]
-    add edx,31
-    R ecx,edx,340,1,GRID
+    R [rip+hud_origin_x],[rip+hud_origin_y],2,[rip+hud_logical_h],LIME
     cmp dword ptr [rip+frame_on],0
     je 1f
     call frame_draw_header
@@ -204,65 +215,38 @@ hud_cell_loop:
     bt dword ptr [rip+hud_mask],eax
     jnc hud_cell_next
     mov eax,[rsp+100]
-    cmp dword ptr [rip+hud_preset],4
-    jne 1f
-    xor edx,edx
-    mov ecx,3
-    div ecx
-    imul ecx,edx,116
-    imul eax,36
-    jmp 2f
-1:  mov ecx,eax
+    xor ecx,ecx
+    cmp dword ptr [rip+hud_preset],1
+    jne 2f
+    test dword ptr [rip+hud_mask],0x1ef0
+    jnz 2f
+    mov ecx,eax
     and ecx,1
-    imul ecx,174
+    imul ecx,132
     shr eax,1
-    imul eax,48
-2:
+2:  imul eax,20
     add ecx,[rip+hud_origin_x]
-    add ecx,10
+    add ecx,8
     mov [rsp+104],ecx
     add eax,[rip+hud_origin_y]
-    add eax,35
+    add eax,4
     cmp dword ptr [rip+frame_on],0
     je 1f
-    add eax,104
-1:
-    mov [rsp+108],eax
-    mov eax,[rsp+96]
-    lea rdx,[rip+studio_colors]
-    mov eax,[rdx+rax*4]
-    mov [rsp+112],eax
-    mov eax,SURFACE
-    cmp dword ptr [rip+hud_alpha],0
-    jne 1f
-    mov eax,BG
-1:  cmp dword ptr [rip+hud_preset],4
-    jne 2f
-    R [rsp+104],[rsp+108],108,32,eax
-    R [rsp+104],[rsp+108],2,32,[rsp+112]
-    jmp 3f
-2:  R [rsp+104],[rsp+108],166,44,eax
-    R [rsp+104],[rsp+108],2,44,[rsp+112]
-3:
-    F small
-    mov eax,[rsp+96]
-    lea rdx,[rip+studio_labels]
-    cmp dword ptr [rip+hud_preset],4
-    jne 1f
-    lea rdx,[rip+strip_labels]
-1:  mov r8,[rdx+rax*8]
-    mov ecx,[rsp+104]
-    add ecx,7
-    mov edx,[rsp+108]
-    add edx,2
-    mov r9d,MUTED
-    call draw_text
+    add eax,42
+    cmp dword ptr [rip+hud_preset],1
+    je 1f
+    add eax,42
+1:  mov [rsp+108],eax
     mov eax,[rsp+96]
     lea rdx,[rip+studio_metrics]
     mov rdx,[rdx+rax*8]
     mov eax,[rdx]
-    mov [rsp+116],eax
-    mov ecx,[rsp+96]
+    cmp dword ptr [rsp+96],1
+    jne 1f
+    test dword ptr [rip+hud_mask],0x4000
+    jz 1f
+    mov eax,[rip+render_sensors+24]
+1:  mov ecx,[rsp+96]
     lea rdx,[rip+studio_units]
     mov edx,[rdx+rcx*4]
     mov [rsp+120],edx
@@ -288,59 +272,36 @@ hud_cell_missing:
 hud_cell_format:
     call format_value_raw
 hud_cell_value:
-    cmp dword ptr [rip+hud_preset],4
-    jne 1f
     F small
-    mov ecx,[rsp+104]
-    add ecx,7
+    mov eax,[rsp+96]
+    lea rdx,[rip+studio_colors]
+    mov eax,[rdx+rax*4]
+    mov [rsp+112],eax
+    mov eax,[rsp+96]
+    lea rdx,[rip+strip_labels]
+    mov r8,[rdx+rax*8]
+    cmp eax,1
+    jne 1f
+    test dword ptr [rip+hud_mask],0x4000
+    jz 1f
+    lea r8,[rip+strip_gpu_nvml]
+1:  mov ecx,[rsp+104]
     mov edx,[rsp+108]
-    add edx,15
+    mov r9d,[rsp+112]
+    call hud_draw_text
+    mov ecx,[rsp+104]
+    add ecx,88
+    mov qword ptr [rsp+32],20
+    cmp dword ptr [rip+hud_preset],1
+    jne 1f
+    test dword ptr [rip+hud_mask],0x1ef0
+    jnz 1f
+    sub ecx,48
+    mov qword ptr [rsp+32],10
+1:  mov edx,[rsp+108]
     lea r8,[rip+valbuf]
-    mov r9d,[rsp+112]
-    mov qword ptr [rsp+32],12
-    call text_clipped
-    jmp hud_cell_increment
-1:  F medium
-    mov ecx,[rsp+104]
-    add ecx,7
-    mov edx,[rsp+108]
-    add edx,15
-    T ecx,edx,valbuf,[rsp+112]
-    # Percent metrics get a proportional bar, never draw N/A as zero.
-    cmp dword ptr [rsp+120],0
-    jne hud_cell_count
-    cmp dword ptr [rsp+116],0
-    jl hud_cell_count
-    mov ecx,[rsp+104]
-    add ecx,7
-    mov edx,[rsp+108]
-    add edx,39
-    R ecx,edx,150,3,GRID
-    mov eax,[rsp+116]
-    mov ecx,100
-    cmp eax,ecx
-    cmova eax,ecx
-    imul eax,3
-    shr eax,1
-    mov ecx,[rsp+104]
-    add ecx,7
-    mov edx,[rsp+108]
-    add edx,39
-    R ecx,edx,eax,3,[rsp+112]
-hud_cell_count:
-    cmp dword ptr [rip+hud_preset],2
-    jb 1f
-    cmp dword ptr [rsp+96],1
-    ja 1f
-    mov ecx,[rsp+104]
-    add ecx,85
-    mov edx,[rsp+108]
-    add edx,18
-    mov r8d,[rsp+96]
-    mov r9d,[rsp+112]
-    call hud_spark
-1:
-hud_cell_increment:
+    mov r9d,WHITE
+    call hud_clipped_text
     inc dword ptr [rsp+100]
 hud_cell_next:
     inc dword ptr [rsp+96]
@@ -348,50 +309,50 @@ hud_cell_next:
     jb hud_cell_loop
 hud_card_done:
 leave
-# Compact one-line HUD. Same renderer used by the real overlay and preview.
+# Minimal uses short, bounded fields, no decorative object or source suffix.
 enter render_hud_line
-    R [rip+hud_origin_x],[rip+hud_origin_y],360,24,BG
-    R [rip+hud_origin_x],[rip+hud_origin_y],3,24,LIME
     F small
     mov ecx,[rip+hud_origin_x]
-    add ecx,9
+    add ecx,8
     mov edx,[rip+hud_origin_y]
     add edx,5
     cmp dword ptr [rip+paused],0
-    je 7f
-    T ecx,edx,studio_paused,LIME
-    jmp 6f
-7:  mov r8d,[rip+frame_current]
-    lea r9,[rip+frame_line_generic]
-    cmp dword ptr [rip+frame_source_ui],1
-    jne 8f
-    lea r9,[rip+frame_line_dx]
-8:  cmp dword ptr [rip+frame_source_ui],2
-    jne 1f
-    lea r9,[rip+frame_line_k]
-1:  cmp dword ptr [rip+frame_lost],0
+    je 1f
+    lea r8,[rip+studio_paused]
+    mov r9d,LIME
+    call hud_draw_text
+    jmp 2f
+1:  mov r8d,[rip+frame_current]
+    cmp dword ptr [rip+frame_lost],0
     je 8f
     mov r8d,-1
-8:  call frame_draw_value
-6:  test dword ptr [rip+hud_mask],1
-    jz 2f
+8:  lea r9,[rip+frame_line_generic]
+    call frame_draw_value
+2:  mov dword ptr [rsp+96],100
+    test dword ptr [rip+hud_mask],1
+    jz 3f
     mov ecx,[rip+hud_origin_x]
-    add ecx,158
+    add ecx,[rsp+96]
     mov edx,[rip+hud_origin_y]
     add edx,5
     mov r8d,[rip+render_values]
     lea r9,[rip+frame_line_cpu]
     call frame_draw_value
-2:  test dword ptr [rip+hud_mask],2
-    jz 3f
+    add dword ptr [rsp+96],72
+3:  test dword ptr [rip+hud_mask],2
+    jz 4f
     mov ecx,[rip+hud_origin_x]
-    add ecx,255
+    add ecx,[rsp+96]
     mov edx,[rip+hud_origin_y]
     add edx,5
     mov r8d,[rip+render_values+28]
     lea r9,[rip+frame_line_gpu]
-    call frame_draw_value
-3: leave
+    test dword ptr [rip+hud_mask],0x4000
+    jz 1f
+    mov r8d,[rip+render_sensors+24]
+    lea r9,[rip+frame_line_nvml]
+1:  call frame_draw_value
+4: leave
 # ECX/EDX position, R8D signed value, R9 points to format with a string argument.
 enter frame_draw_value
     mov [rsp+96],ecx
@@ -405,39 +366,57 @@ enter frame_draw_value
     lea r8,[rip+frame_num_buf]
     jmp frame_value_format
 frame_value_missing:
-    lea r8,[rip+frame_na]
+    mov rax,[rsp+104]
+    lea rdx,[rip+frame_line_cpu]
+    cmp rax,rdx
+    jne 1f
+    lea rax,[rip+frame_line_cpu_na]
+    jmp 3f
+1:  lea rdx,[rip+frame_line_gpu]
+    cmp rax,rdx
+    jne 2f
+    lea rax,[rip+frame_line_gpu_na]
+    jmp 3f
+2:  lea rdx,[rip+frame_line_nvml]
+    cmp rax,rdx
+    jne 4f
+    lea rax,[rip+frame_line_nvml_na]
+3:  mov [rsp+104],rax
+4:  lea r8,[rip+frame_na]
 frame_value_format:
     lea rcx,[rip+valbuf]
     mov rdx,[rsp+104]
     call wsprintfA
     mov ecx,[rsp+96]
     mov edx,[rsp+100]
-    T ecx,edx,valbuf,WHITE
+    lea r8,[rip+valbuf]
+    mov r9d,WHITE
+    call hud_draw_text
 leave
 # FPS estimated from observed Present intervals, not displayed FPS.
 enter frame_draw_header
     F medium
     mov ecx,[rip+hud_origin_x]
-    add ecx,10
+    add ecx,8
     mov edx,[rip+hud_origin_y]
-    add edx,35
-    mov r8d,[rip+frame_current]
+    add edx,2
+    cmp dword ptr [rip+paused],0
+    je 1f
+    lea r8,[rip+studio_paused]
+    mov r9d,LIME
+    call hud_draw_text
+    jmp 9f
+1:  mov r8d,[rip+frame_current]
     lea r9,[rip+frame_line_generic]
-    cmp dword ptr [rip+frame_source_ui],1
-    jne 8f
-    lea r9,[rip+frame_line_dx]
-8:  cmp dword ptr [rip+frame_source_ui],2
-    jne 1f
-    lea r9,[rip+frame_line_k]
 1:  cmp dword ptr [rip+frame_lost],0
     je 8f
     mov r8d,-1
 8:  call frame_draw_value
-    F small
+9:  F small
     mov ecx,[rip+hud_origin_x]
-    add ecx,10
+    add ecx,8
     mov edx,[rip+hud_origin_y]
-    add edx,59
+    add edx,22
     mov r8d,[rip+frame_rate]
     cmp dword ptr [rip+frame_lost],0
     je 8f
@@ -445,9 +424,9 @@ enter frame_draw_header
 8:  lea r9,[rip+frame_avg_label]
     call frame_draw_value
     mov ecx,[rip+hud_origin_x]
-    add ecx,120
+    add ecx,88
     mov edx,[rip+hud_origin_y]
-    add edx,59
+    add edx,22
     mov r8d,[rip+frame_low]
     cmp dword ptr [rip+frame_lost],0
     je 8f
@@ -455,20 +434,17 @@ enter frame_draw_header
 8:  lea r9,[rip+frame_low_label]
     call frame_draw_value
     mov ecx,[rip+hud_origin_x]
-    add ecx,230
+    add ecx,168
     mov edx,[rip+hud_origin_y]
-    add edx,59
+    add edx,22
     mov r8d,[rip+frame_low01]
     cmp dword ptr [rip+frame_lost],0
     je 8f
     mov r8d,-1
 8:  lea r9,[rip+frame_low01_label]
     call frame_draw_value
-    mov ecx,[rip+hud_origin_x]
-    add ecx,10
-    mov edx,[rip+hud_origin_y]
-    add edx,77
-    T ecx,edx,frame_fg_unavailable,MUTED
+    cmp dword ptr [rip+hud_preset],1
+    je frame_header_done
     mov eax,[rip+frame_ms]
     test eax,eax
     js frame_time_missing
@@ -493,21 +469,24 @@ frame_time_missing:
     call wsprintfA
 frame_time_draw:
     mov ecx,[rip+hud_origin_x]
-    add ecx,120
+    add ecx,8
     mov edx,[rip+hud_origin_y]
-    add edx,77
-    T ecx,edx,valbuf,WHITE
+    add edx,42
+    lea r8,[rip+valbuf]
+    mov r9d,WHITE
+    call hud_draw_text
     call frame_draw_spark
+frame_header_done:
 leave
 # HUD timing sparkline: latest 120 observed intervals, 0..33.3ms clipped.
 enter frame_draw_spark
     mov eax,[rip+hud_origin_x]
-    add eax,10
+    add eax,8
     mov [rsp+96],eax
     mov eax,[rip+hud_origin_y]
-    add eax,95
+    add eax,60
     mov [rsp+100],eax
-    R [rsp+96],[rsp+100],340,22,SURFACE
+    R [rsp+96],[rsp+100],248,20,BG
     cmp dword ptr [rip+frame_lost],0
     jne frame_spark_done
     cmp dword ptr [rip+frame_rate],0
@@ -535,17 +514,17 @@ frame_spark_loop:
     mov edx,33333
     cmp eax,edx
     cmova eax,edx
-    imul eax,20
+    imul eax,18
     xor edx,edx
     mov ecx,33333
     div ecx
     mov r8d,[rsp+100]
-    add r8d,20
+    add r8d,18
     sub r8d,eax
     mov eax,[rsp+108]
     add eax,120
     sub eax,[rip+frame_plot_count]
-    imul eax,339
+    imul eax,247
     xor edx,edx
     mov ecx,119
     div ecx
@@ -566,97 +545,55 @@ frame_spark_loop:
     mov edx,[rsp+104]
     call RestoreDC
 frame_spark_done:
-    mov ecx,[rsp+96]
-    mov edx,[rsp+100]
-    add edx,23
-    T ecx,edx,frame_spark_label,MUTED
 leave
-# CPU/GPU mini-spark, last 60 ring samples on a fixed 0..100 scale.
-# ECX x, EDX y, R8D metric (0 CPU, 1 GPU), R9D color.
-enter hud_spark
+# Color-key background keeps text opaque; a one-pixel black shadow improves
+# contrast on bright scenery. Preview uses exactly the same drawing path.
+enter hud_draw_text
     mov [rsp+96],ecx
     mov [rsp+100],edx
-    mov [rsp+104],r9d
-    lea rax,[rip+render_history]
-    test r8d,r8d
-    jz 1f
-    add rax,7*480
-1:  mov [rsp+112],rax
-    mov rcx,[rip+drawdc]
-    call SaveDC
-    test eax,eax
-    jz hud_spark_done
-    mov [rsp+108],eax
-    mov ecx,19
-    call GetStockObject
-    mov rdx,rax
-    mov rcx,[rip+drawdc]
-    call SelectObject
-    mov rcx,[rip+drawdc]
-    mov edx,[rsp+104]
-    call SetDCPenColor
-    mov eax,[rip+render_next_slot]
-    add eax,60
-    cmp eax,120
-    jb 1f
-    sub eax,120
-1:  mov [rsp+120],eax
-    mov dword ptr [rsp+124],0
-    mov dword ptr [rsp+128],0
-hud_spark_loop:
-    mov rax,[rsp+112]
-    mov ecx,[rsp+120]
-    mov eax,[rax+rcx*4]
-    test eax,eax
-    js hud_spark_gap
-    mov ecx,100
-    cmp eax,ecx
-    cmova eax,ecx
-    imul eax,17
-    xor edx,edx
-    div ecx
-    mov r8d,17
-    sub r8d,eax
-    add r8d,[rsp+100]
-    mov eax,[rsp+124]
-    imul eax,72
-    xor edx,edx
-    mov ecx,59
-    div ecx
-    mov edx,eax
-    add edx,[rsp+96]
-    mov rcx,[rip+drawdc]
-    cmp dword ptr [rsp+128],0
-    jne hud_spark_line
+    mov [rsp+104],r8
+    mov [rsp+112],r9d
+    cmp dword ptr [rip+hud_alpha],0
+    jne 1f
+    inc ecx
+    inc edx
     xor r9d,r9d
-    call MoveToEx
-    mov dword ptr [rsp+128],1
-    jmp hud_spark_next
-hud_spark_line:
-    call LineTo
-    jmp hud_spark_next
-hud_spark_gap:
-    mov dword ptr [rsp+128],0
-hud_spark_next:
-    inc dword ptr [rsp+120]
-    cmp dword ptr [rsp+120],120
-    jb 1f
-    mov dword ptr [rsp+120],0
-1:  inc dword ptr [rsp+124]
-    cmp dword ptr [rsp+124],60
-    jb hud_spark_loop
-    mov rcx,[rip+drawdc]
-    mov edx,[rsp+108]
-    call RestoreDC
-hud_spark_done:
+    call draw_text
+1:  mov ecx,[rsp+96]
+    mov edx,[rsp+100]
+    mov r8,[rsp+104]
+    mov r9d,[rsp+112]
+    call draw_text
 leave
-# Studio layout: fixed logical coordinates, guaranteed minimum 1020x750.
+enter hud_clipped_text
+    mov [rsp+96],ecx
+    mov [rsp+100],edx
+    mov [rsp+104],r8
+    mov [rsp+112],r9d
+    mov eax,[rsp+176]
+    mov [rsp+116],eax
+    cmp dword ptr [rip+hud_alpha],0
+    jne 1f
+    inc ecx
+    inc edx
+    xor r9d,r9d
+    mov [rsp+32],rax
+    call text_clipped
+1:  mov ecx,[rsp+96]
+    mov edx,[rsp+100]
+    mov r8,[rsp+104]
+    mov r9d,[rsp+112]
+    mov eax,[rsp+116]
+    mov [rsp+32],rax
+    call text_clipped
+leave
 enter render_studio
     mov eax,[rip+winw]
     sub eax,320
-    R 300,96,eax,34,LIME
+    R 300,96,eax,34,SURFACE
+    R 300,96,3,34,LIME
     F medium
-    T 312,102,studio_title,INK
+    T 312,102,studio_title,LIME
     F small
     T 300,140,studio_controls,MUTED
     T 610,140,studio_preview,MUTED
@@ -666,7 +603,7 @@ enter render_studio
     lea rdx,[rip+studio_pidfmt]
     mov r8d,[rip+frame_pid]
     call wsprintfA
-    T 850,140,valbuf,LIME
+    T 790,140,valbuf,LIME
 9:
     mov dword ptr [rsp+96],0
 studio_button_loop:
@@ -681,8 +618,10 @@ studio_button_loop:
     add eax,164
     mov [rsp+104],eax
     R [rsp+100],[rsp+104],144,38,SURFACE
+    cmp dword ptr [rsp+96],8
+    jne 1f
     R [rsp+100],[rsp+104],3,38,LIME
-    mov eax,[rsp+96]
+1:  mov eax,[rsp+96]
     lea rdx,[rip+studio_actions]
     mov r8,[rdx+rax*8]
     mov ecx,[rsp+100]
@@ -766,7 +705,8 @@ studio_button_text:
     mov edx,[rsp+104]
     add edx,19
     mov r9d,LIME
-    call draw_text
+    mov qword ptr [rsp+32],16
+    call text_clipped
 studio_button_next:
     cmp dword ptr [rsp+96],1
     je studio_bar_scale
@@ -852,20 +792,43 @@ studio_metric_loop:
 9:  mov ecx,610
     mov edx,164
     call render_hud_card
-    F small
     call studio_map_geometry
+    F small
+    R 610,[rip+studio_gpu_y],264,26,SURFACE
+    lea r8,[rip+studio_gpu_pdh]
+    test dword ptr [rip+hud_mask],0x4000
+    jz 1f
+    lea r8,[rip+studio_gpu_nvml]
+1:  mov ecx,618
+    mov edx,[rip+studio_gpu_y]
+    add edx,5
+    mov r9d,PINK
+    call draw_text
+    R 610,[rip+studio_pin_y],264,26,SURFACE
+    lea r8,[rip+studio_pin_auto]
+    cmp dword ptr [rip+frame_pinned],0
+    je 1f
+    lea r8,[rip+studio_pin_fixed]
+1:  mov ecx,618
+    mov edx,[rip+studio_pin_y]
+    add edx,5
+    mov r9d,LIME
+    call draw_text
     mov ecx,[rip+studio_map_x]
     mov edx,[rip+studio_map_y]
     sub edx,18
     T ecx,edx,studio_map_hint,MUTED
     call render_position_map
-    cmp dword ptr [rip+winw],1420
-    jb 8f
+    mov eax,[rip+studio_map_y]
+    add eax,[rip+studio_map_h]
+    add eax,24
+    cmp eax,[rip+winh]
+    jae 8f
     mov ecx,[rip+studio_map_x]
     mov edx,[rip+studio_map_y]
     add edx,[rip+studio_map_h]
     add edx,6
-    T ecx,edx,studio_note2,MUTED
+    T ecx,edx,studio_note4,MUTED
 8:
     R 300,681,294,28,SURFACE
     cmp dword ptr [rip+frame_offer],0
@@ -923,14 +886,20 @@ studio_metric_loop:
     call wsprintfA
     T 300,747,valbuf,MUTED
     T 300,765,studio_diag_hint,MUTED
+    lea rcx,[rip+valbuf]
+    lea rdx,[rip+studio_warmup_fmt]
+    mov r8d,[rip+frame_sample_count_ui]
+    call wsprintfA
+    T 300,783,valbuf,MUTED
 studio_source_mode:
-    # Source mode label before profile status
+    R 300,632,294,22,SURFACE
+    # Source mode control before profile status
     lea r8,[rip+studio_mode_auto]
     cmp dword ptr [rip+frame_mode],0
     je 7f
     lea r8,[rip+studio_mode_kernel]
 7:  mov ecx,300
-    mov edx,638
+    mov edx,635
     mov r9d,LIME
     call draw_text
     mov eax,[rip+studio_status]
@@ -957,6 +926,23 @@ enter studio_click
     call studio_map_geometry
     mov ecx,[rsp+96]
     mov edx,[rsp+100]
+    cmp ecx,874
+    jae 8f
+    mov eax,edx
+    sub eax,[rip+studio_gpu_y]
+    js 8f
+    cmp eax,26
+    jae 1f
+    xor dword ptr [rip+hud_mask],0x4000
+    jmp studio_changed
+1:  sub edx,[rip+studio_pin_y]
+    js 8f
+    cmp edx,26
+    jae 8f
+    call frame_pin_toggle
+    jmp studio_yes
+8:  mov ecx,[rsp+96]
+    mov edx,[rsp+100]
     sub ecx,[rip+studio_map_x]
     js studio_no
     cmp ecx,[rip+studio_map_w]
@@ -975,8 +961,14 @@ studio_controls_click:
     jb studio_no
     cmp ecx,594
     jae studio_no
-    cmp edx,681
+    cmp edx,632
     jb 9f
+    cmp edx,654
+    jae 1f
+    call frame_cycle_mode
+    jmp studio_yes
+1:  cmp edx,681
+    jb studio_no
     cmp edx,709
     jae studio_no
     call frame_toggle
@@ -1032,7 +1024,7 @@ studio_metric_click:
     jb 9f
     mov dword ptr [rip+hud_preset],1
 9:  btc dword ptr [rip+hud_mask],ecx
-    cmp dword ptr [rip+hud_mask],0
+    test dword ptr [rip+hud_mask],0x1eff
     jne studio_changed
     bts dword ptr [rip+hud_mask],ecx
     jmp studio_no
@@ -1127,14 +1119,26 @@ leave
 enter studio_map_geometry
     call hud_bounds
     mov dword ptr [rip+studio_map_x],610
-    mov dword ptr [rip+studio_map_y],620
-    cmp dword ptr [rip+winw],1420
+    mov eax,[rip+hud_logical_h]
+    add eax,176 # preview top + 12 px separation
+    mov [rip+studio_gpu_y],eax
+    add eax,32
+    mov [rip+studio_pin_y],eax
+    add eax,48 # control height + gap + map label
+    mov [rip+studio_map_y],eax
+    cmp dword ptr [rip+winw],1280
     jb 1f
-    mov dword ptr [rip+studio_map_x],990
+    mov dword ptr [rip+studio_map_x],898
     mov dword ptr [rip+studio_map_y],164
 1:  mov eax,[rip+winw]
     sub eax,[rip+studio_map_x]
     sub eax,20
+    mov ecx,264
+    cmp dword ptr [rip+winw],1280
+    jb 7f
+    mov ecx,360
+7:  cmp eax,ecx
+    cmovg eax,ecx
     mov [rip+studio_map_w],eax
     mov eax,[rip+winh]
     sub eax,[rip+studio_map_y]
@@ -1293,41 +1297,45 @@ enter render_position_map
 position_done:
 leave
 .section .rdata,"dr"
-nav_studio: .asciz "07 / OVERLAY STUDIO"
-frame_spark_label: .asciz "PRESENT INTERVALS / 0-33ms CLIP"
-frame_line_generic: .asciz "FPS~ %s"
-frame_line_dx: .asciz "FPS~ %s DXGI"
-frame_line_k: .asciz "FPS~ %s KRN"
+nav_studio: .asciz "Overlay Studio"
+frame_line_generic: .asciz "%s FPS~"
 frame_line_cpu: .asciz "CPU %s%%"
-frame_line_gpu: .asciz "GPU %s%%"
+frame_line_gpu: .asciz "GPUe %s%%"
+frame_line_nvml: .asciz "GPU0 %s%%"
+frame_line_cpu_na: .asciz "CPU %s"
+frame_line_gpu_na: .asciz "GPUe %s"
+frame_line_nvml_na: .asciz "GPU0 %s"
+strip_gpu_nvml: .asciz "GPU0"
+studio_gpu_pdh: .asciz "GPU: PDH ENGINE / CLICK"
+studio_gpu_nvml: .asciz "GPU: NVML #0 / CLICK"
+studio_pin_auto: .asciz "TARGET AUTO / CTRL+SHIFT+L"
+studio_pin_fixed: .asciz "TARGET LOCKED / CTRL+SHIFT+L"
 frame_avg_label: .asciz "AVG %s"
-frame_low_label: .asciz "1%% LOW %s"
-frame_low01_label: .asciz "0.1%% LOW %s"
-frame_fg_unavailable: .asciz "FG N/A"
-frame_interval_label: .asciz "AVG %u.%u ms"
-frame_time_na: .asciz "AVG N/A ms"
+frame_low_label: .asciz "1%% %s"
+frame_low01_label: .asciz "0.1%% %s"
+frame_interval_label: .asciz "FRAME %u.%u ms"
+frame_time_na: .asciz "FRAME N/A ms"
 frame_num_fmt: .asciz "%u"
 frame_na: .asciz "N/A"
 studio_sources_fmt: .asciz "PROVIDER ERR / DX %u / K %u"
 studio_stage_fmt: .asciz "ETW STAGE %u / ERROR %u"
 studio_diag_dx: .asciz "DX %u / %u / %u / %u"
 studio_diag_k: .asciz "K  %u / %u / %u / %u"
+studio_warmup_fmt: .asciz "HISTORY %u/2048 / LOW 100/1000"
 studio_diag_hint: .asciz "RAW / TYPE / PID / INTERVALS"
-studio_mode_auto: .asciz "G / AUTO (DXGI PREFERRED)"
-studio_mode_kernel: .asciz "G / SOURCE KERNEL ONLY"
-studio_title: .asciz "07 / OVERLAY STUDIO"
-studio_controls: .asciz "01 / APPEARANCE & PROFILE"
-studio_preview: .asciz "02 / LIVE PREVIEW / 100%"
-studio_metric_hint: .asciz "03 / METRICS / CLICK TO TOGGLE"
-studio_brand: .asciz "PROC//SCOPE"
-studio_live: .asciz "LIVE"
+studio_mode_auto: .asciz "SOURCE: AUTO / G"
+studio_mode_kernel: .asciz "SOURCE: KERNEL / G"
+studio_title: .asciz "Overlay Studio"
+studio_controls: .asciz "Appearance & profile"
+studio_preview: .asciz "HUD preview / 100%"
+studio_metric_hint: .asciz "Hardware metrics / click to toggle"
 studio_paused: .asciz "PAUSED"
-studio_map_hint: .asciz "04 / POSITION / CLICK MAP TO PLACE"
-studio_note2: .asciz "ACTIVE WINDOW / FOLLOW GAME"
-studio_note3: .asciz "TRANSPARENT BG / SOLID TEXT"
+studio_map_hint: .asciz "Position / click or drag"
+studio_note2: .asciz "Click or drag to place HUD"
+studio_note3: .asciz "TRANSPARENT / SOLID TEXT"
 studio_note4: .asciz "HUD: windowed / borderless only."
 studio_unsaved: .asciz "PROFILE / AUTO SAVE"
-studio_saved: .asciz "PROFILE SAVED / HKCU"
+studio_saved: .asciz "PROFILE SAVED"
 studio_save_fail: .asciz "SAVE FAILED / SESSION ONLY"
 studio_pidfmt: .asciz "PID %u"
 studio_percentfmt: .asciz "%u%%"
@@ -1336,26 +1344,26 @@ studio_minimal: .asciz "MINIMAL"
 studio_compact: .asciz "COMPACT"
 studio_advanced: .asciz "ADVANCED"
 studio_full: .asciz "FULL"
-studio_strip: .asciz "DENSE"
 studio_tl: .asciz "TOP LEFT"
 studio_tr: .asciz "TOP RIGHT"
 studio_bl: .asciz "BOTTOM LEFT"
 studio_br: .asciz "BOTTOM RIGHT"
-studio_no_bg: .asciz "TRANSPARENT BG"
+studio_no_bg: .asciz "TRANSPARENT"
 studio_auto: .asciz "ACTIVE WINDOW"
 studio_on: .asciz "ON"
 studio_off: .asciz "OFF"
 .p2align 3
-studio_preset_names: .quad studio_minimal,studio_compact,studio_advanced,studio_full,studio_strip
+studio_preset_names: .quad studio_minimal,studio_compact,studio_advanced,studio_full
 studio_corner_names: .quad studio_tl,studio_tr,studio_bl,studio_br
 profile_key: .asciz "Software\\ProcScope"
-profile_value: .asciz "OverlayProfileV1"
+profile_value: .asciz "OverlayProfileV2"
+profile_value_v1: .asciz "OverlayProfileV1"
 studio_l0: .asciz "CPU LOAD"
-studio_l1: .asciz "GPU ENGINE"
+studio_l1: .asciz "GPU LOAD"
 studio_l2: .asciz "RAM"
-studio_l3: .asciz "DEDICATED USED"
-studio_l4: .asciz "GPU TEMP / NVML 0"
-studio_l5: .asciz "GPU W / NVML 0"
+studio_l3: .asciz "VRAM USED"
+studio_l4: .asciz "GPU TEMP #0"
+studio_l5: .asciz "GPU POWER #0"
 studio_l6: .asciz "CORE MHz #0"
 studio_l7: .asciz "MEM MHz #0"
 studio_l8: .asciz "FAN #0"
@@ -1372,14 +1380,14 @@ studio_a4: .asciz "MONITOR"
 studio_a5: .asciz "CLOSE TO TRAY"
 studio_a6: .asciz "X OFFSET px"
 studio_a7: .asciz "Y OFFSET px"
-studio_a8: .asciz "TOGGLE HUD"
+studio_a8: .asciz "SHOW / HIDE HUD"
 studio_a9: .asciz "HIDE WINDOW"
 studio_a10: .asciz "SAVE NOW"
 studio_a11: .asciz "RESET DEFAULTS"
 .p2align 3
 studio_labels: .quad studio_l0,studio_l1,studio_l2,studio_l3,studio_l4,studio_l5,studio_l6,studio_l7,studio_l8,studio_l9,studio_l10,studio_l11,studio_l12,studio_l13
 strip_l0: .asciz "CPU"
-strip_l1: .asciz "GPU"
+strip_l1: .asciz "GPUe"
 strip_l2: .asciz "RAM"
 strip_l3: .asciz "VRAM"
 strip_l4: .asciz "TEMP #0"
@@ -1401,7 +1409,7 @@ studio_metrics: .quad render_values,render_values+28,render_values+4,render_valu
 studio_units: .long 0,0,0,2,3,4,5,5,0,1,1,1,1,2
 studio_extra_formats: .quad disk_temp_fmt,sensor_power_fmt,sensor_mhz_fmt
 studio_colors: .long LIME,PINK,CYAN,PINK,PINK,PINK,PINK,PINK,PINK,ORANGE,YELLOW,BLUE,PURPLE,WHITE
-studio_masks: .long 3,15,63,0x1eff,0x1eff
+studio_masks: .long 3,15,63,0x1eff
 profile_defaults: .long 0x31535048,2,63,0,210,100,0,0,0,0
 .data
 .p2align 3
@@ -1415,8 +1423,9 @@ hud_monitor_index: .long 0
 hud_offset_x: .long 0
 hud_offset_y: .long 0
 close_to_tray: .long 0
-hud_logical_h: .long 182
-hud_pixel_w: .long 360
+hud_logical_w: .long 264
+hud_logical_h: .long 128
+hud_pixel_w: .long 264
 hud_pixel_h: .long 278
 .bss
 .p2align 3
@@ -1428,6 +1437,8 @@ monitor_count: .zero 4
 studio_status: .zero 4
 studio_input_x: .zero 4
 studio_dragging: .zero 4
+studio_gpu_y: .zero 4
+studio_pin_y: .zero 4
 studio_map_x: .zero 4
 studio_map_y: .zero 4
 studio_map_w: .zero 4

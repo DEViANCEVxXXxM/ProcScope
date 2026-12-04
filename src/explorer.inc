@@ -197,10 +197,6 @@ enter nav_build
     jl nav_no_bat
     inc r9d
 nav_no_bat:
-    mov dword ptr [r8+r9*4],-5
-    inc r9d
-    mov dword ptr [r8+r9*4],-6
-    inc r9d
     mov dword ptr [rsp+96],4
 nav_kind:
     xor ecx,ecx
@@ -233,6 +229,10 @@ nav_kind_inc:
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],4
     jb nav_kind
+    mov dword ptr [r8+r9*4],-5
+    inc r9d
+    mov dword ptr [r8+r9*4],-6
+    inc r9d
     mov [rip+nav_count],r9d
     xor ecx,ecx
 nav_find:
@@ -249,7 +249,7 @@ nav_reset:
 nav_found:
     mov [rip+nav_pos],ecx
     mov eax,[rip+winh]
-    sub eax,209
+    sub eax,303
     jg nav_rows_calc
     mov eax,42
 nav_rows_calc:
@@ -262,6 +262,10 @@ nav_rows_calc:
 nav_rows_ok:
     mov [rip+nav_rows],eax
     mov ecx,[rip+nav_pos]
+    mov edx,[rip+nav_count]
+    sub edx,2
+    cmp ecx,edx
+    jae nav_fit # tools never scroll device list
     cmp ecx,[rip+nav_first]
     jae nav_scroll_down
     mov [rip+nav_first],ecx
@@ -275,6 +279,7 @@ nav_scroll_down:
     mov [rip+nav_first],ecx
 nav_fit:
     mov ecx,[rip+nav_count]
+    sub ecx,2
     sub ecx,eax
     jns nav_fit_nonneg
     xor ecx,ecx
@@ -304,6 +309,7 @@ nav_sel_hi:
     call hud_monitor
 1:  mov dword ptr [rip+nav_thread_id],-1
     call nav_build
+    call app_state_save
     mov eax,1
 leave
 enter explorer_key
@@ -357,16 +363,12 @@ nav_home:
     xor ecx,ecx
     jmp nav_key_select
 nav_studio_key:
-    mov ecx,4
-    cmp dword ptr [rip+render_values+24],0
-    jl nav_key_select
-    inc ecx
+    mov ecx,[rip+nav_count]
+    dec ecx
     jmp nav_key_select
 nav_sensor_key:
-    mov ecx,3
-    cmp dword ptr [rip+render_values+24],0
-    jl nav_key_select
-    inc ecx
+    mov ecx,[rip+nav_count]
+    sub ecx,2
     jmp nav_key_select
 nav_cpu_key:
     mov ecx,1
@@ -399,6 +401,25 @@ enter explorer_click
     jb nav_click_no
     cmp ecx,284
     jae nav_click_matrix
+    mov eax,[rip+winh]
+    sub eax,175
+    cmp edx,eax
+    jl nav_click_top
+    sub edx,eax
+    cmp edx,39
+    jb nav_click_sensor
+    cmp edx,42
+    jb nav_click_no
+    cmp edx,81
+    jae nav_click_no
+    mov ecx,[rip+nav_count]
+    dec ecx
+    jmp nav_click_select
+nav_click_sensor:
+    mov ecx,[rip+nav_count]
+    sub ecx,2
+    jmp nav_click_select
+nav_click_top:
     cmp edx,126
     jb nav_click_no
     mov eax,edx
@@ -411,9 +432,12 @@ enter explorer_click
     cmp edx,39
     jae nav_click_no
     add eax,[rip+nav_first]
-    cmp eax,[rip+nav_count]
+    mov ecx,[rip+nav_count]
+    sub ecx,2
+    cmp eax,ecx
     jae nav_click_no
     mov ecx,eax
+nav_click_select:
     call nav_select
     jmp nav_click_done
 nav_click_matrix:
@@ -503,8 +527,11 @@ nav_click_overview:
     xor edx,edx
     mov ecx,3
     div ecx
+    lea r8d,[rax+rax*2+24]
     mov edx,[rsp+104]
     sub edx,96
+    cmp edx,r8d
+    jae nav_click_no
     cmp edx,eax
     jb ov_click_top
     add eax,12
@@ -523,6 +550,9 @@ nav_click_overview:
     shl eax,1
     cmp edx,eax
     jae ov_click_net
+    sub eax,12
+    cmp edx,eax
+    jae nav_click_no
     mov ecx,'2'
     jmp ov_click_key
 ov_click_gpu:
@@ -534,10 +564,7 @@ ov_click_net:
 ov_click_top:
     mov eax,[rip+winw]
     sub eax,332
-    imul eax,55
-    xor edx,edx
-    mov ecx,100
-    div ecx
+    shr eax,1
     add eax,300
     cmp [rsp+96],eax
     jb ov_click_cpu
@@ -624,17 +651,33 @@ nav_index_ok:
 nav_draw_loop:
     mov eax,[rip+nav_i]
     cmp eax,[rip+nav_rows]
-    jae nav_draw_end
+    jae nav_draw_tools
     add eax,[rip+nav_first]
-    cmp eax,[rip+nav_count]
+    mov ecx,[rip+nav_count]
+    sub ecx,2
+    cmp eax,ecx
+    jae nav_draw_jump_tools
+    mov ecx,[rip+nav_i]
+    imul ecx,42
+    add ecx,126
+    jmp nav_draw_at
+nav_draw_jump_tools:
+    mov eax,[rip+nav_rows]
+    mov [rip+nav_i],eax
+nav_draw_tools:
+    sub eax,[rip+nav_rows]
+    cmp eax,2
     jae nav_draw_end
+    imul ecx,eax,42
+    add ecx,[rip+winh]
+    sub ecx,175
+    add eax,[rip+nav_count]
+    sub eax,2
+nav_draw_at:
+    mov [rip+nav_y],ecx
     lea rdx,[rip+nav_ids]
     mov eax,[rdx+rax*4]
     mov [rip+nav_id],eax
-    mov eax,[rip+nav_i]
-    imul eax,42
-    add eax,126
-    mov [rip+nav_y],eax
     mov eax,[rip+nav_id]
     mov dword ptr [rip+nav_value],-1
     lea rdx,[rip+nav_overview]
@@ -702,17 +745,18 @@ nav_row_val:
 nav_row_meta:
     mov [rip+nav_name],rdx
     mov [rip+explorer_accent],ecx
-    mov eax,BG
+    mov eax,SURFACE
     mov edx,[rip+nav_id]
     cmp edx,[rip+nav_selected]
-    cmove eax,ecx
+    mov r8d,GRID
+    cmove eax,r8d
     R 24,[rip+nav_y],256,39,eax
     R 24,[rip+nav_y],4,39,[rip+explorer_accent]
     F small
     mov r9d,WHITE
     mov eax,[rip+nav_id]
     cmp eax,[rip+nav_selected]
-    mov eax,INK
+    mov eax,WHITE
     cmove r9d,eax
     mov ecx,34
     mov edx,[rip+nav_y]
@@ -741,7 +785,7 @@ nav_value_color:
     mov r9d,[rip+explorer_accent]
     mov eax,[rip+nav_id]
     cmp eax,[rip+nav_selected]
-    mov eax,INK
+    mov eax,WHITE
     cmove r9d,eax
     mov ecx,34
     mov edx,[rip+nav_y]
@@ -815,32 +859,17 @@ ov_io:
     add [rip+cy],eax
     jmp ov_right
 ov_top_cpu:
-    mov eax,[rip+winw]
-    sub eax,332
-    imul eax,55
-    xor edx,edx
-    mov ecx,100
-    div ecx
-    mov [rip+cardw],eax
     jmp ov_render
 ov_top_ram:
-    mov eax,[rip+winw]
-    sub eax,332
-    mov [rsp+96],eax
-    imul eax,55
-    xor edx,edx
-    mov ecx,100
-    div ecx
-    mov edx,[rsp+96]
-    sub edx,eax
-    mov [rip+cardw],edx
-    add eax,312
-    mov [rip+card_x],eax
-    jmp ov_render
 ov_right:
     mov eax,[rip+nav_w]
     add eax,12
     add [rip+card_x],eax
+    mov eax,[rip+winw]
+    sub eax,320
+    sub eax,[rip+nav_w]
+    sub eax,12
+    mov [rip+cardw],eax
 ov_render:
     call render_panel
     inc dword ptr [rip+nav_i]
@@ -936,9 +965,10 @@ enter render_cpu
     mov eax,[rip+winw]
     sub eax,320
     mov [rip+nav_w],eax
-    R 300,96,[rip+nav_w],34,LIME
+    R 300,96,[rip+nav_w],34,SURFACE
+    R 300,96,3,34,LIME
     F medium
-    T 312,102,nav_cpu_title,INK
+    T 312,102,nav_cpu_title,LIME
     F small
     mov ecx,312
     mov edx,139
@@ -1161,14 +1191,15 @@ enter render_device
     mov eax,[rip+winw]
     sub eax,320
     mov [rip+nav_w],eax
-    R 300,96,[rip+nav_w],34,[rip+explorer_accent]
+    R 300,96,[rip+nav_w],34,SURFACE
+    R 300,96,3,34,[rip+explorer_accent]
     F medium
     mov ecx,[rip+explorer_category]
     lea rax,[rip+explorer_titles]
     mov r8,[rax+rcx*8-8]
     mov ecx,312
     mov edx,102
-    mov r9d,INK
+    mov r9d,[rip+explorer_accent]
     call draw_text
     cmp dword ptr [rip+explorer_category],4
     jne 1f

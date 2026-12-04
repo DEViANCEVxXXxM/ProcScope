@@ -34,7 +34,10 @@ enter register_hotkeys
     lea rdx,[rip+hotkey_keys]
     mov r9d,[rdx+rax*4]
     lea edx,[ecx+1]
-    mov rcx,[rip+window]
+    cmp edx,6
+    jne 8f
+    mov edx,7 # ID 6 is tray Exit
+8:  mov rcx,[rip+window]
     mov r8d,0x4006 # MOD_NOREPEAT | CONTROL | SHIFT
     call RegisterHotKey
     test eax,eax
@@ -42,7 +45,7 @@ enter register_hotkeys
     mov ecx,[rsp+96]
     bts dword ptr [rip+hotkey_mask],ecx
 2:  inc dword ptr [rsp+96]
-    cmp dword ptr [rsp+96],5
+    cmp dword ptr [rsp+96],6
     jb 1b
 leave
 enter tray_add
@@ -59,6 +62,9 @@ enter release_hotkeys
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],6
     jb 1b
+    mov rcx,[rip+window]
+    mov edx,7
+    call UnregisterHotKey
     mov dword ptr [rip+hotkey_mask],0
 leave
 enter cleanup_background
@@ -76,7 +82,12 @@ enter cleanup_background
 2: leave
 enter show_main
     mov rcx,[rip+window]
-    mov edx,9 # restore
+    call IsIconic
+    mov edx,5 # show in the current state; do not unmaximize a hidden/visible window
+    test eax,eax
+    jz 1f
+    mov edx,9 # only minimized windows need restore
+1:  mov rcx,[rip+window]
     call ShowWindow
     mov rcx,[rip+window]
     call SetForegroundWindow
@@ -93,6 +104,7 @@ enter toggle_background
     jz 1f
     cmp dword ptr [rip+tray_ready],0
     je 1f # never hide without a recovery path
+    call app_state_save
     mov rcx,[rip+window]
     xor edx,edx
     call ShowWindow
@@ -182,7 +194,7 @@ monitor_info:
 enter hud_bounds
     call hud_dimensions
     mov eax,[rip+hud_scale]
-    imul eax,360
+    imul eax,[rip+hud_logical_w]
     xor edx,edx
     mov ecx,100
     div ecx
@@ -286,7 +298,7 @@ enter toggle_hud
 3: leave
 enter hud_cycle_preset
     inc dword ptr [rip+hud_preset]
-    cmp dword ptr [rip+hud_preset],5
+    cmp dword ptr [rip+hud_preset],4
     jb 2f
     mov dword ptr [rip+hud_preset],0
 2:
@@ -346,9 +358,14 @@ enter background_command
     call profile_autosave
     jmp 7f
 5:  cmp ecx,6
-    jne 7f
+    jne 6f
+    call app_state_save
     mov rcx,[rip+window]
     call DestroyWindow
+    jmp 7f
+6:  cmp ecx,7
+    jne 7f
+    call frame_pin_toggle
 7: leave
 enter tray_menu
     call CreatePopupMenu
@@ -409,7 +426,7 @@ enter hud_draw
     mov edx,8
     call SetMapMode
     mov rcx,[rip+hud_dc]
-    mov edx,360
+    mov edx,[rip+hud_logical_w]
     mov r8d,[rip+hud_logical_h]
     xor r9d,r9d
     call SetWindowExtEx
@@ -535,7 +552,7 @@ menu5: .asciz "Cycle HUD opacity"
 menu6: .asciz "Exit ProcScope"
 .p2align 3
 menu_names: .quad menu1,menu2,menu3,menu4,menu5,menu6
-hotkey_keys: .long 'O','B','P','K','A'
+hotkey_keys: .long 'O','B','P','K','A','L'
 .data
 .p2align 3
 hud_wc: .long 80,0

@@ -47,3 +47,5 @@ EXPORTS
     SetCapture
     ReleaseCapture
     GetKeyState
+    GetWindowPlacement
+    SetWindowPlacement

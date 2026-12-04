@@ -1,7 +1,7 @@
 # GDI double-buffered immediate mode UI; no system controls or CRT.
 .equ BG, 0x00101210
 .equ SURFACE, 0x001d201b
-.equ GRID, 0x00414c40
+.equ GRID, 0x00343d34
 .equ WHITE, 0x00e9efed
 .equ MUTED, 0x00a3a6a0
 .equ INK, 0x00101210
@@ -441,97 +441,57 @@ base_no_mouse:
 base_draw_done:
 leave
 enter render_header
-    # INVOKE rect | 20 | 18 | 8 | 48 | LIME
-    mov rcx, 20
-    mov rdx, 18
-    mov r8, 8
-    mov r9, 48
-    mov rax, LIME
-    mov qword ptr [rsp+32], rax
+    # Retain a recognizable wordmark, with a quiet compact status at right.
+    mov ecx,20
+    mov edx,20
+    mov r8d,4
+    mov r9d,35
+    mov eax,LIME
+    mov [rsp+32],rax
     call rect
-    # INVOKE select_font | Q:font_big
-    mov rcx, qword ptr [rip+font_big]
+    mov rcx,[rip+font_big]
     call select_font
-    # INVOKE draw_text | 40 | 13 | @brand | WHITE
-    mov rcx, 40
-    mov rdx, 6
-    lea r8, [rip+brand]
-    mov r9, WHITE
+    mov ecx,36
+    mov edx,9
+    lea r8,[rip+brand]
+    mov r9d,WHITE
     call draw_text
-    # INVOKE select_font | Q:font_small
-    mov rcx, qword ptr [rip+font_small]
+    mov rcx,[rip+font_small]
     call select_font
-    # INVOKE draw_text | 43 | 57 | @tagline | MUTED
-    mov rcx, 43
-    mov rdx, 65
-    lea r8, [rip+tagline]
-    mov r9, MUTED
+    mov ecx,38
+    mov edx,60
+    lea r8,[rip+tagline]
+    mov r9d,MUTED
     call draw_text
     mov eax,[rip+winw]
     sub eax,230
     mov [rip+hx],eax
+    mov rcx,[rip+font_medium]
+    call select_font
+    lea r8,[rip+live_msg]
+    mov r9d,LIME
     cmp dword ptr [rip+paused],0
-    jne paused_header
-    # INVOKE rect | D:hx | 20 | 210 | 31 | LIME
-    mov ecx, dword ptr [rip+hx]
-    mov rdx, 20
-    mov r8, 210
-    mov r9, 31
-    mov rax, LIME
-    mov qword ptr [rsp+32], rax
-    call rect
-    add dword ptr [rip+hx],12
-    # INVOKE select_font | Q:font_medium
-    mov rcx, qword ptr [rip+font_medium]
-    call select_font
-    # INVOKE draw_text | D:hx | 25 | @live_msg | INK
-    mov ecx, dword ptr [rip+hx]
-    mov rdx, 25
-    lea r8, [rip+live_msg]
-    mov r9, INK
+    je 1f
+    lea r8,[rip+pause_msg]
+    mov r9d,ORANGE
+1:  mov ecx,[rip+hx]
+    mov edx,22
     call draw_text
-    jmp header_sub
-paused_header:
-    # INVOKE rect | D:hx | 20 | 210 | 31 | ORANGE
-    mov ecx, dword ptr [rip+hx]
-    mov rdx, 20
-    mov r8, 210
-    mov r9, 31
-    mov rax, ORANGE
-    mov qword ptr [rsp+32], rax
-    call rect
-    add dword ptr [rip+hx],12
-    # INVOKE select_font | Q:font_medium
-    mov rcx, qword ptr [rip+font_medium]
-    call select_font
-    # INVOKE draw_text | D:hx | 25 | @pause_msg | INK
-    mov ecx, dword ptr [rip+hx]
-    mov rdx, 25
-    lea r8, [rip+pause_msg]
-    mov r9, INK
-    call draw_text
-header_sub:
     mov rcx,[rip+font_small]
     call select_font
-    # INVOKE select_font | Q:font_small
-    mov rcx, qword ptr [rip+font_small]
-    call select_font
-    # INVOKE draw_text | D:hx | 57 | @space_msg | MUTED
-    mov ecx, dword ptr [rip+hx]
-    mov rdx, 57
-    lea r8, [rip+space_msg]
-    mov r9, MUTED
+    mov ecx,[rip+hx]
+    mov edx,55
+    lea r8,[rip+space_msg]
+    mov r9d,MUTED
     call draw_text
     mov eax,[rip+winw]
     sub eax,40
-    mov [rip+tempw],eax
-    # INVOKE rect | 20 | 80 | D:tempw | 2 | GRID
-    mov rcx, 20
-    mov rdx, 80
-    mov r8d, dword ptr [rip+tempw]
-    mov r9, 2
-    mov rax, GRID
-    mov qword ptr [rsp+32], rax
+    mov ecx,20
+    mov edx,80
+    mov r8d,eax
+    mov r9d,1
+    mov eax,GRID
+    mov [rsp+32],rax
     call rect
 leave
 # 64-byte panel descriptor: metric ids, colors, title/subtitle/labels,
@@ -556,14 +516,6 @@ enter render_panel
     mov [rip+label2],rcx
     mov ecx,[rax+48]
     mov [rip+rateflag],ecx
-    # INVOKE rect | D:card_x | D:cy | D:cardw | D:cardh | GRID
-    mov ecx, dword ptr [rip+card_x]
-    mov edx, dword ptr [rip+cy]
-    mov r8d, dword ptr [rip+cardw]
-    mov r9d, dword ptr [rip+cardh]
-    mov rax, GRID
-    mov qword ptr [rsp+32], rax
-    call rect
     mov eax,[rip+card_x]
     add eax,2
     mov [rip+ix],eax
@@ -586,8 +538,8 @@ enter render_panel
     call rect
     mov ecx,[rip+ix]
     mov edx,[rip+iy]
-    mov r8d,5
-    mov r9d,30
+    mov r8d,3
+    mov r9d,24
     mov eax,[rip+color1]
     mov [rsp+32],rax
     call rect
@@ -606,7 +558,7 @@ enter render_panel
     mov r8, qword ptr [rip+ptitle]
     mov r9d,[rip+color1]
     call draw_text
-    add dword ptr [rip+ty],31
+    add dword ptr [rip+ty],25
     # INVOKE select_font | Q:font_small
     mov rcx, qword ptr [rip+font_small]
     call select_font
@@ -688,7 +640,7 @@ panel_graph:
     add eax,12
     mov [rip+gx],eax
     mov eax,[rip+cy]
-    add eax,109
+    add eax,103
     mov [rip+gy],eax
     mov eax,[rip+cardw]
     sub eax,24
@@ -699,7 +651,7 @@ panel_graph:
     sub dword ptr [rip+gw],40
 panel_tick_margin_done:
     mov eax,[rip+cardh]
-    sub eax,140
+    sub eax,134
     cmp dword ptr [rip+metric1],7
     jne panel_graph_height
     sub eax,24

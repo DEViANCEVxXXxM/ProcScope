@@ -27,6 +27,8 @@ enter frame_start
     call QueryPerformanceFrequency
     test eax,eax
     jz frame_start_bad
+    cmp qword ptr [rip+frame_freq],0
+    jle frame_start_bad
     call GetCurrentProcessId
     mov [rip+frame_self],eax
     # Stable name and GUID per Windows session, matching the instance mutex scope.
@@ -105,6 +107,8 @@ frame_start_result:
     jne frame_enable_error
 1:  call frame_reset
     mov dword ptr [rip+frame_source_ui],0
+    mov qword ptr [rip+frame_published_last],0
+    mov dword ptr [rip+frame_sample_count_ui],0
     mov dword ptr [rip+frame_plot_count],0
     mov dword ptr [rip+frame_rate],-1
     mov dword ptr [rip+frame_ms],-1
@@ -112,6 +116,9 @@ frame_start_result:
     mov dword ptr [rip+frame_current],-1
     mov dword ptr [rip+frame_low01],-1
     mov dword ptr [rip+frame_pid],0
+    mov dword ptr [rip+frame_pinned],0
+    mov qword ptr [rip+frame_target_hwnd],0
+    mov dword ptr [rip+frame_target_tid],0
     mov dword ptr [rip+frame_lost],0
     mov qword ptr [rip+frame_last_query],0
     mov dword ptr [rip+frame_error],0
@@ -256,6 +263,8 @@ enter frame_stop
     mov qword ptr [rip+frame_consumer],-1
     call frame_reset
     mov dword ptr [rip+frame_source_ui],0
+    mov qword ptr [rip+frame_published_last],0
+    mov dword ptr [rip+frame_sample_count_ui],0
     mov dword ptr [rip+frame_plot_count],0
     mov dword ptr [rip+frame_rate],-1
     mov dword ptr [rip+frame_ms],-1
@@ -263,6 +272,9 @@ enter frame_stop
     mov dword ptr [rip+frame_current],-1
     mov dword ptr [rip+frame_low01],-1
 frame_stop_exit:
+    mov dword ptr [rip+frame_pinned],0
+    mov qword ptr [rip+frame_target_hwnd],0
+    mov dword ptr [rip+frame_target_tid],0
 leave
 enter frame_toggle
     cmp dword ptr [rip+frame_on],0
@@ -467,6 +479,8 @@ enter frame_cycle_mode
     xor dword ptr [rip+frame_mode],1
     call frame_reset
     mov dword ptr [rip+frame_source_ui],0
+    mov qword ptr [rip+frame_published_last],0
+    mov dword ptr [rip+frame_sample_count_ui],0
     mov dword ptr [rip+frame_plot_count],0
     mov dword ptr [rip+frame_rate],-1
     mov dword ptr [rip+frame_ms],-1
@@ -481,7 +495,8 @@ enter frame_cycle_mode
     xor edx,edx
     xor r8d,r8d
     call InvalidateRect
-1: leave
+1:  call app_state_save
+leave
 # Pure calculation under lock: one swapchain, reset on >2s gap, QPC intervals in us.
 # RCX chain, RDX timestamp. Ignores out-of-order events and other active chains.
 frame_accept:
@@ -497,12 +512,13 @@ frame_accept:
     ja frame_accept_reset
     cmp rcx,[rip+frame_chain]
     jne frame_accept_end
-    mov [rip+frame_last],rdx
+    mov r10,rdx # retain candidate timestamp until interval is accepted
     imul rax,r9,1000000
     xor edx,edx
     div qword ptr [rip+frame_freq]
     test eax,eax
     jz frame_accept_end
+    mov [rip+frame_last],r10
     mov ecx,[rip+frame_head]
     lea r8,[rip+frame_samples]
     mov [r8+rcx*4],eax
@@ -525,6 +541,45 @@ frame_accept_reset:
     mov dword ptr [rip+frame_head],0
 frame_accept_end:
     ret
+# UI-owned explicit window-bound target lock. No process access or game hooks.
+# Validate HWND/PID/TID on each poll; release when the original window disappears.
+enter frame_pin_valid
+    xor eax,eax
+    cmp dword ptr [rip+frame_on],0
+    je 1f
+    mov rcx,[rip+frame_target_hwnd]
+    test rcx,rcx
+    jz 1f
+    mov dword ptr [rsp+96],0
+    lea rdx,[rsp+96]
+    call GetWindowThreadProcessId
+    test eax,eax
+    jz 1f
+    cmp eax,[rip+frame_target_tid]
+    jne 2f
+    mov eax,[rsp+96]
+    cmp eax,[rip+frame_pid]
+    jne 2f
+    test eax,eax
+    jz 2f
+    cmp eax,[rip+frame_self]
+    je 2f
+    mov eax,1
+    jmp 1f
+2:  xor eax,eax
+1: leave
+enter frame_pin_toggle
+    cmp dword ptr [rip+frame_pinned],0
+    je 1f
+    mov dword ptr [rip+frame_pinned],0
+    jmp 2f
+1:  cmp dword ptr [rip+frame_rate],0
+    jl 2f
+    cmp dword ptr [rip+frame_lost],0
+    jne 2f
+    call frame_pin_valid
+    mov [rip+frame_pinned],eax
+2: leave
 # UI timer, never waits for event lock. Auto target foreground except ProcScope itself.
 enter frame_refresh
     xor eax,eax
@@ -544,28 +599,84 @@ enter frame_refresh
     call hud_layout
     jmp frame_refresh_changed
 frame_get_target:
+    # Candidate window identity is UI-local until the PID change is committed
+    # under the event lock. A failed try-lock must not overwrite the old identity.
+    mov rax,[rip+frame_target_hwnd]
+    mov [rsp+120],rax
+    mov eax,[rip+frame_target_tid]
+    mov [rsp+128],eax
+    cmp dword ptr [rip+frame_pinned],0
+    je frame_auto_target
+    call frame_pin_valid
+    test eax,eax
+    jz 8f
+    mov edx,[rip+frame_pid]
+    jmp frame_target_ready
+8:  mov dword ptr [rip+frame_pinned],0
+frame_auto_target:
     call GetForegroundWindow
+    mov [rsp+112],rax # candidate foreground, keep previous identity for self
     xor edx,edx
     test rax,rax
-    jz frame_target_ready
+    jz frame_target_clear
     mov rcx,rax
     mov dword ptr [rsp+96],0
     lea rdx,[rsp+96]
     call GetWindowThreadProcessId
     mov edx,[rsp+96]
-frame_target_ready:
+    test eax,eax
+    jz frame_target_clear
     cmp edx,[rip+frame_self]
     jne 1f
     mov edx,[rip+frame_pid]
-1:  mov [rsp+96],edx
+    jmp frame_target_ready
+1:  mov [rsp+128],eax
+    mov rax,[rsp+112]
+    mov [rsp+120],rax
+    jmp frame_target_ready
+frame_target_clear:
+    mov qword ptr [rsp+120],0
+    mov dword ptr [rsp+128],0
+    xor edx,edx
+frame_target_ready:
+    mov [rsp+96],edx
     lea rcx,[rip+frame_lock]
     call TryAcquireSRWLockExclusive
     test al,al
     jnz 9f
+    # A busy event lock is normal. Retain only a recent snapshot of the same
+    # target and pause generation; never leave stale values up indefinitely.
     cmp dword ptr [rip+frame_lost],0
     jne frame_refresh_no_data
+    mov eax,[rsp+96]
+    cmp eax,[rip+frame_pid]
+    jne frame_refresh_no_data
+    mov eax,[rip+pause_generation]
+    cmp eax,[rip+frame_published_generation]
+    jne frame_refresh_no_data
+    test eax,1
+    jnz frame_refresh_no_data
+    mov rax,[rip+frame_published_last]
+    test rax,rax
+    jz frame_refresh_no_data
+    mov [rsp+112],rax
+    lea rcx,[rsp+104]
+    call QueryPerformanceCounter
+    test eax,eax
+    jz frame_refresh_no_data
+    mov rax,[rsp+104]
+    sub rax,[rsp+112]
+    js frame_refresh_no_data
+    mov rcx,[rip+frame_freq]
+    lea rcx,[rcx+rcx*2]
+    cmp rax,rcx
+    ja frame_refresh_no_data
     jmp frame_refresh_unchanged
 9:
+    mov rax,[rsp+120]
+    mov [rip+frame_target_hwnd],rax
+    mov eax,[rsp+128]
+    mov [rip+frame_target_tid],eax
     mov eax,[rsp+96]
     cmp eax,[rip+frame_pid]
     je 1f
@@ -576,7 +687,9 @@ frame_target_ready:
     je 2f
     mov [rip+frame_generation],eax
     call frame_reset
-2:  mov eax,[rip+frame_source]
+2:  mov eax,[rip+frame_generation]
+    mov [rsp+128],eax
+    mov eax,[rip+frame_source]
     mov [rip+frame_source_ui],eax
     mov eax,[rip+frame_count]
     mov [rsp+100],eax
@@ -633,11 +746,22 @@ frame_target_ready:
     lea rcx,[rcx+rcx*2]
     cmp rax,rcx
     ja frame_refresh_no_data
+    mov eax,[rsp+128]
+    cmp eax,[rip+pause_generation]
+    jne frame_refresh_no_data
+    test eax,1
+    jnz frame_refresh_no_data
+    mov [rip+frame_published_generation],eax
+    mov rax,[rsp+112]
+    mov [rip+frame_published_last],rax
     mov ecx,[rsp+100]
+    mov [rip+frame_sample_count_ui],ecx
     lea rdx,[rip+frame_copy]
     call frame_stats
     jmp frame_refresh_changed
 frame_refresh_no_data:
+    mov qword ptr [rip+frame_published_last],0
+    mov dword ptr [rip+frame_sample_count_ui],0
     mov dword ptr [rip+frame_plot_count],0
     mov dword ptr [rip+frame_rate],-1
     mov dword ptr [rip+frame_ms],-1
@@ -869,6 +993,9 @@ frame_chain: .zero 8
 frame_props: .zero 256
 frame_query: .zero 256
 frame_last_query: .zero 8
+frame_published_last: .zero 8
+frame_published_generation: .zero 4
+.p2align 3
 frame_log: .zero 448
 frame_name: .zero 64
 frame_text: .zero 128
@@ -897,10 +1024,15 @@ frame_error: .zero 4
 frame_self: .zero 4
 frame_win_session: .zero 4
 frame_pid: .zero 4
+frame_pinned: .zero 4
+frame_target_tid: .zero 4
+.p2align 3
+frame_target_hwnd: .zero 8
 frame_count: .zero 4
 frame_head: .zero 4
 frame_lost: .zero 4
 frame_generation: .zero 4
+frame_sample_count_ui: .zero 4
 frame_plot_count: .zero 4
 frame_plot: .zero 480
 .text
