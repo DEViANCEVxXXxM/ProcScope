@@ -12,6 +12,9 @@
 .equ BLUE, 0x00ff9f60
 .equ YELLOW, 0x0068e8f5
 .equ PURPLE, 0x00f480cc
+# Graph value units (rateflag): 0 percent, 1 KiB/s, 2 MiB, 3 Celsius, 4 watts.
+.equ UNIT_CELSIUS, 3
+.equ UNIT_WATTS, 4
 enter init_fonts
     # INVOKE CreateFontA | -14 | 0 | 0 | 0 | 500 | 0 | 0 | 0 | 1 | 0 | 0 | 5 | 0x31 | @mono
     mov rcx, -14
@@ -143,37 +146,52 @@ leave
 enter draw_text
     mov [rsp+96],ecx
     mov [rsp+104],edx
-    mov [rsp+112],r8
-    mov [rsp+120],r9d
-    # INVOKE SetTextColor | Q:drawdc | LD:120
-    mov rcx, qword ptr [rip+drawdc]
-    mov edx, dword ptr [rsp+120]
+    mov [rsp+112],r9d
+    mov rcx,r8
+    call ui_utf16
+    mov r8d,eax
+    mov ecx,[rsp+96]
+    mov edx,[rsp+104]
+    mov r9d,[rsp+112]
+    call draw_wide
+leave
+# x,y, UTF-16 count, color; uses UI scratch.
+enter draw_wide
+    mov [rsp+96],ecx
+    mov [rsp+104],edx
+    mov [rsp+112],r8d
+    mov rcx,[rip+drawdc]
+    mov edx,r9d
     call SetTextColor
-    # INVOKE lstrlenA | L:112
-    mov rcx, qword ptr [rsp+112]
-    call lstrlenA
-    mov [rsp+128],eax
-    # INVOKE TextOutA | Q:drawdc | LD:96 | LD:104 | L:112 | LD:128
-    mov rcx, qword ptr [rip+drawdc]
-    mov edx, dword ptr [rsp+96]
-    mov r8d, dword ptr [rsp+104]
-    mov r9, qword ptr [rsp+112]
-    mov eax, dword ptr [rsp+128]
-    mov qword ptr [rsp+32], rax
-    call TextOutA
+    mov rcx,[rip+drawdc]
+    mov edx,[rsp+96]
+    mov r8d,[rsp+104]
+    lea r9,[rip+ui_wtext]
+    mov eax,[rsp+112]
+    mov [rsp+32],rax
+    call TextOutW
 leave
 # Persistent buffers: base scene and optional hover composition. Triple = DC/bitmap/old.
-enter alloc_frame_buffer
+alloc_frame_buffer:
+    mov rdx,[rip+paintdc]
+    mov r8d,[rip+physical_w]
+    mov r9d,[rip+physical_h]
+    jmp alloc_surface
+# RCX = resource triple, RDX = compatible DC, R8D/R9D = pixel size.
+enter alloc_surface
     mov [rsp+96],rcx
-    mov rcx,[rip+paintdc]
+    mov [rsp+104],rdx
+    mov [rsp+112],r8d
+    mov [rsp+116],r9d
+    mov rcx,rdx
     call CreateCompatibleDC
     test rax,rax
     jz buffer_failed
     mov rcx,[rsp+96]
     mov [rcx],rax
-    mov rcx,[rip+paintdc]
-    mov edx,[rip+physical_w]
-    mov r8d,[rip+physical_h]
+    mov rcx,[rsp+104]
+    mov edx,[rsp+112]
+    mov r8d,[rsp+116]
     call CreateCompatibleBitmap
     test rax,rax
     jz buffer_failed
@@ -229,13 +247,17 @@ enter free_frame_buffers
     mov dword ptr [rip+frame_valid],0
 leave
 # Copy physical pixels between DCs, both in their restored default mapping.
-enter frame_blit
+frame_blit:
+    mov r8d,[rip+physical_w]
+    mov r9d,[rip+physical_h]
+    jmp blit_surface
+# RCX/RDX = destination/source DC, R8D/R9D = width/height.
+enter blit_surface
     mov [rsp+40],rdx
+    mov [rsp+32],r9
+    mov r9d,r8d
     xor edx,edx
     xor r8d,r8d
-    mov r9d,[rip+physical_w]
-    mov eax,[rip+physical_h]
-    mov [rsp+32],rax
     mov qword ptr [rsp+48],0
     mov qword ptr [rsp+56],0
     mov qword ptr [rsp+64],0x00cc0020
@@ -395,10 +417,10 @@ frame_footer:
     # INVOKE select_font | Q:font_small
     mov rcx, qword ptr [rip+font_small]
     call select_font
-    # INVOKE draw_text | 20 | D:fy | @footer | MUTED
+    call format_footer
+    mov r8,rax
     mov rcx, 20
     mov edx, dword ptr [rip+fy]
-    lea r8, [rip+footer]
     mov r9, MUTED
     call draw_text
     cmp dword ptr [rip+winw],1020
@@ -833,8 +855,22 @@ enter format_value_raw
     mov [rsp+104],eax
     cmp dword ptr [rsp+96],0
     je format_percent
-    cmp dword ptr [rsp+96],2
-    jne format_rate
+    cmp edx,1
+    je format_rate
+    cmp edx,2
+    je format_memory
+    lea rdx,[rip+disk_temp_fmt]
+    cmp dword ptr [rsp+96],UNIT_CELSIUS
+    je format_sensor
+    lea rdx,[rip+sensor_power_fmt]
+    cmp dword ptr [rsp+96],UNIT_WATTS
+    jne format_missing
+format_sensor:
+    lea rcx,[rip+valbuf]
+    mov r8d,[rsp+104]
+    call wsprintfA
+    jmp format_done
+format_memory:
     call format_capacity
     jmp format_done
 format_rate:
@@ -1141,3 +1177,33 @@ dpi_fallback:
     mov dword ptr [rip+ui_dpi],96
 dpi_done:
 leave
+
+# State labels use existing footer space; no extra UI objects.
+enter format_footer
+    lea r8,[rip+footer_live]
+    cmp dword ptr [rip+paused],0
+    je 1f
+    lea r8,[rip+footer_paused]
+1:  lea r9,[rip+footer_etw_off]
+    cmp dword ptr [rip+frame_error],0
+    je 2f
+    lea r9,[rip+footer_etw_error]
+2:  cmp dword ptr [rip+frame_on],0
+    je 3f
+    lea r9,[rip+footer_etw_on]
+    cmp dword ptr [rip+frame_lost],0
+    je 3f
+    lea r9,[rip+footer_etw_error]
+3:  lea rax,[rip+footer_empty]
+    cmp dword ptr [rip+disk_sensor_on],0
+    je 4f
+    lea rax,[rip+footer_disk_on]
+4:  mov [rsp+32],rax
+    lea rcx,[rip+footer_buf]
+    lea rdx,[rip+footer]
+    call wsprintfA
+    lea rax,[rip+footer_buf]
+leave
+.bss
+footer_buf: .zero 96
+.text

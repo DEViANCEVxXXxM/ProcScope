@@ -8,3 +8,5 @@ EXPORTS
     ProcessTrace
     CloseTrace
     ControlTraceA
+    OpenProcessToken
+    GetTokenInformation

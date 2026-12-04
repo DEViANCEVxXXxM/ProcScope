@@ -1,5 +1,7 @@
 LIBRARY user32.dll
 EXPORTS
+    ScreenToClient
+    FindWindowA
     LoadCursorA
     RegisterClassExA
     CreateWindowExA
@@ -44,3 +46,4 @@ EXPORTS
     GetWindowThreadProcessId
     SetCapture
     ReleaseCapture
+    GetKeyState

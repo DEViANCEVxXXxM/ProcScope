@@ -19,42 +19,66 @@
     mov rcx,[rip+font_\name]
     call select_font
 .endm
-# text_clipped(x,y,string,color,max chars); mono labels only.
+# text_clipped(x,y,UTF-8,color,max mono columns); measure GDI extent.
 enter text_clipped
     mov [rsp+96],ecx
-    mov [rsp+104],edx
-    mov [rsp+112],r9d
-    mov ecx,[rsp+176]
-    cmp ecx,120
-    jbe clip_cap
-    mov ecx,120
-clip_cap:
-    lea rdx,[rip+nav_clip]
-    xor eax,eax
-clip_loop:
-    cmp eax,ecx
-    jae clip_end
-    mov r9b,[r8+rax]
-    mov [rdx+rax],r9b
-    test r9b,r9b
-    jz clip_draw
-    inc eax
-    jmp clip_loop
-clip_end:
-    mov byte ptr [rdx+rax],0
-    cmp byte ptr [r8+rax],0
-    je clip_draw
-    cmp eax,3
-    jb clip_draw
-    mov byte ptr [rdx+rax-1],'.'
-    mov byte ptr [rdx+rax-2],'.'
-    mov byte ptr [rdx+rax-3],'.'
+    mov [rsp+100],edx
+    mov [rsp+104],r9d
+    mov eax,[rsp+176]
+    cmp eax,120
+    jbe 1f
+    mov eax,120
+1:  shl eax,3
+    mov [rsp+108],eax
+    mov rcx,r8
+    call ui_utf16
+    mov [rsp+112],eax
+    mov [rsp+116],eax
+    mov dword ptr [rsp+120],0
+clip_measure:
+    mov rcx,[rip+drawdc]
+    lea rdx,[rip+ui_wtext]
+    mov r8d,[rsp+112]
+    lea r9,[rsp+124]
+    call GetTextExtentPoint32W
+    test eax,eax
+    jz clip_fallback
+    mov eax,[rsp+124]
+    cmp eax,[rsp+108]
+    jle clip_draw
+clip_fallback:
+    mov eax,[rsp+116]
+    test eax,eax
+    jz clip_empty
+    dec eax
+    lea rdx,[rip+ui_wtext]
+    # Never cut between a high and low surrogate.
+    movzx ecx,word ptr [rdx+rax*2]
+    cmp ecx,0xdc00
+    jb 2f
+    cmp ecx,0xdfff
+    ja 2f
+    test eax,eax
+    jz 2f
+    dec eax
+2:  mov [rsp+116],eax
+    # Need room for three dots inside the fixed scratch buffer.
+    cmp eax,252
+    ja clip_fallback
+    mov word ptr [rdx+rax*2],'.'
+    mov word ptr [rdx+rax*2+2],'.'
+    mov word ptr [rdx+rax*2+4],'.'
+    add eax,3
+    mov [rsp+112],eax
+    jmp clip_measure
+clip_empty:
+    mov dword ptr [rsp+112],0
 clip_draw:
     mov ecx,[rsp+96]
-    mov edx,[rsp+104]
-    lea r8,[rip+nav_clip]
-    mov r9d,[rsp+112]
-    call draw_text
+    mov edx,[rsp+100]
+    mov r8d,[rsp+112]
+    mov r9d,[rsp+104]
+    call draw_wide
 leave
 # Fill under each valid run with a low-contrast polygon. No interpolation over gaps.
 enter graph_area
@@ -1181,7 +1205,7 @@ dev_state:
     mov rax,[rip+explorer_record]
     mov eax,[rax+1200]
     test eax,eax
-    jle dev_plots
+    jle dev_shared
     call format_capacity
     lea rcx,[rip+capacity_text]
     lea rdx,[rip+str_fmt]
@@ -1196,6 +1220,18 @@ dev_state:
     lea r9,[rip+capacity_text]
     call wsprintfA
     T 530,160,axisbuf,WHITE
+dev_shared:
+    # Shared usage is a distinct counter; not added to dedicated VRAM.
+    mov eax,[rip+nav_selected]
+    shl eax,5
+    lea rdx,[rip+render_instrument]
+    mov eax,[rdx+rax+24]
+    call format_capacity
+    lea rcx,[rip+axisbuf]
+    lea rdx,[rip+shared_gpu_fmt]
+    lea r8,[rip+valbuf]
+    call wsprintfA
+    T 780,160,axisbuf,MUTED
 dev_plots:
     call render_device_summary
     mov dword ptr [rip+explorer_channel],0
@@ -1755,6 +1791,15 @@ enter render_memory_page
     mov edx,[rip+mem_page_y]
     add edx,10
     T 312,edx,mem_capacity_title,CYAN
+    mov eax,[rip+render_mem_extra+32]
+    call format_capacity
+    lea rcx,[rip+axisbuf]
+    lea rdx,[rip+mem_peak_fmt]
+    lea r8,[rip+valbuf]
+    call wsprintfA
+    mov edx,[rip+mem_page_y]
+    add edx,10
+    T 660,edx,axisbuf,MUTED
     mov eax,[rip+render_ram_total]
     test eax,eax
     jle mem_bar_missing
@@ -1764,10 +1809,18 @@ enter render_memory_page
     call format_capacity
     mov edx,[rip+mem_page_y]
     add edx,30
-    T 312,edx,mem_available,MUTED
+    T 520,edx,mem_available,MUTED
     mov edx,[rip+mem_page_y]
     add edx,30
-    T 408,edx,valbuf,WHITE
+    T 616,edx,valbuf,WHITE
+    mov eax,[rip+render_ram_used]
+    call format_capacity
+    mov edx,[rip+mem_page_y]
+    add edx,30
+    T 312,edx,mem_used,MUTED
+    mov edx,[rip+mem_page_y]
+    add edx,30
+    T 368,edx,valbuf,CYAN
     mov eax,[rip+mem_page_w]
     sub eax,24
     mov [rsp+96],eax

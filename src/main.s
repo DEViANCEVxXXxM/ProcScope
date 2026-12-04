@@ -2,8 +2,6 @@
 .text
 .equ REG_CAP,128
 .equ REG_SIZE,1216
-.equ SNAP_BYTES,4636+8+REG_CAP*REG_SIZE+44+12+REG_CAP*32+24+960
-.equ SNAP_DWORDS,SNAP_BYTES/4
 .globl start
 # Every non-leaf reserves aligned Win64 shadow space and unwind metadata.
 .macro enter name
@@ -19,6 +17,9 @@
 .seh_endproc
 .endm
 enter start
+    call instance_acquire
+    test eax,eax
+    jz instance_busy
     call init_cpu_name
     mov ecx,0xffff
     call GetActiveProcessorCount
@@ -75,7 +76,10 @@ enter start
     test rax,rax
     jz startup_fail
     mov [rip+window],rax
+    call fit_start_window
     call init_background
+    call restart_resume
+    call profile_mark_clean
     mov rax,[rip+window]
     # Keep system caption buttons and snapping; customize supported DWM attributes.
     mov dword ptr [rsp+96],1
@@ -111,7 +115,8 @@ msg_loop:
     mov r9, 0
     call GetMessageA
     test eax,eax
-    jle exit_app
+    jz exit_app
+    js message_error
     # INVOKE TranslateMessage | @message
     lea rcx, [rip+message]
     call TranslateMessage
@@ -119,7 +124,22 @@ msg_loop:
     lea rcx, [rip+message]
     call DispatchMessageA
     jmp msg_loop
+instance_busy:
+    call instance_restore
+    test eax,eax
+    jz instance_busy_dialog
+    xor ecx,ecx
+    call ExitProcess
+instance_busy_dialog:
+    xor ecx,ecx
+    lea rdx,[rip+instance_busy_text]
+    lea r8,[rip+titlebar]
+    mov r9d,0x40
+    call MessageBoxA
+    mov ecx,1
+    call ExitProcess
 startup_fail:
+    call instance_release
     # INVOKE MessageBoxA | 0 | @err_start | @titlebar | 0x10
     mov rcx, 0
     lea rdx, [rip+err_start]
@@ -129,7 +149,15 @@ startup_fail:
     # INVOKE ExitProcess | 1
     mov rcx, 1
     call ExitProcess
+message_error:
+    # Unexpected message-loop failure: ask for normal cleanup before exit.
+    mov rcx,[rip+window]
+    call DestroyWindow
+    # If cleanup failed, retain mutex until process termination.
+    mov ecx,1
+    call ExitProcess
 exit_app:
+    call instance_release
     # INVOKE ExitProcess | 0
     mov rcx, 0
     call ExitProcess
@@ -310,8 +338,14 @@ wm_dpi:
     call SetWindowPos
     jmp key_redraw
 wm_wheel:
+    mov rcx,[rsp+96]
+    mov edx,[rsp+120]
+    call wheel_nav_hit
+    test eax,eax
+    jz wp_zero
     mov eax,[rsp+112]
     sar eax,16
+    jz wp_zero
     mov ecx,0x26
     test eax,eax
     jg wheel_go
@@ -322,6 +356,7 @@ wheel_go:
 wm_drag:
     test dword ptr [rsp+112],1
     jz wm_release
+    mov ecx,[rsp+120]
     call mouse_logical
     call studio_drag
     jmp key_redraw
@@ -330,11 +365,16 @@ wm_release:
     je wp_zero
     mov dword ptr [rip+studio_dragging],0
     call ReleaseCapture
-    jmp wp_zero
+    call profile_autosave
+    jmp key_redraw
 wm_capture_changed:
+    cmp dword ptr [rip+studio_dragging],0
+    je wp_zero
     mov dword ptr [rip+studio_dragging],0
-    jmp wp_zero
+    call profile_autosave
+    jmp key_redraw
 wm_click:
+    mov ecx,[rsp+120]
     call mouse_logical
     call explorer_click
     mov [rsp+128],eax
@@ -342,25 +382,16 @@ wm_click:
     je 1f
     mov rcx,[rsp+96]
     call SetCapture
-1:  cmp dword ptr [rsp+128],0
+1:  cmp dword ptr [rip+studio_dragging],0
+    jne 2f
+    call profile_autosave
+2:  cmp dword ptr [rsp+128],0
     jne key_redraw
     jmp wp_zero
-mouse_logical:
-    mov eax,[rsp+128]
-    movsx ecx,ax
-    sar eax,16
-    mov r10d,eax
-    imul eax,ecx,96
-    cdq
-    idiv dword ptr [rip+ui_dpi]
-    mov ecx,eax
-    mov eax,r10d
-    imul eax,96
-    cdq
-    idiv dword ptr [rip+ui_dpi]
-    mov edx,eax
-    ret
 wm_key:
+    call local_keys_allowed
+    test eax,eax
+    jz wp_zero
     cmp qword ptr [rsp+112],'G'
     je local_frame_mode
     cmp qword ptr [rsp+112],'F'
@@ -439,9 +470,9 @@ wm_erase:
     mov eax,1
     jmp wp_return
 wm_minmax:
-    mov rax,[rsp+120]
-    mov dword ptr [rax+24],900
-    mov dword ptr [rax+28],700
+    mov rcx,[rsp+96]
+    mov rdx,[rsp+120]
+    call fit_min_window
     jmp wp_zero
 wm_display:
     cmp dword ptr [rip+hud_visible],0
@@ -482,6 +513,23 @@ wp_zero:
     xor eax,eax
 wp_return:
 leave
+# Leaf helper must be outside wndproc's unwind region. ECX = packed physical
+# mouse coordinates; ECX/EDX = signed logical coordinates, no inherited frame.
+mouse_logical:
+    mov eax,ecx
+    movsx ecx,ax
+    sar eax,16
+    mov r10d,eax
+    imul eax,ecx,96
+    cdq
+    idiv dword ptr [rip+ui_dpi]
+    mov ecx,eax
+    mov eax,r10d
+    imul eax,96
+    cdq
+    idiv dword ptr [rip+ui_dpi]
+    mov edx,eax
+    ret
 .include "telemetry.inc"
 .include "registry.inc"
 .include "hardware.inc"
@@ -496,4 +544,8 @@ leave
 .include "background.inc"
 .include "studio.inc"
 .include "frames.inc"
+.include "elevation.inc"
+.include "lifecycle.inc"
+.include "unicode.inc"
+.include "window_layout.inc"
 .include "data.inc"

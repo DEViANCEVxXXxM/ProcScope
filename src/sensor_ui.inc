@@ -8,7 +8,13 @@ enter render_sensor_page
     T 312,102,sensor_title,INK
     F small
     T 312,140,sensor_sub,MUTED
-    T 312,160,sensor_identity,MUTED
+    mov eax,[rip+render_sensors+28]
+    call format_capacity
+    lea rcx,[rip+axisbuf]
+    lea rdx,[rip+sensor_identity_fmt]
+    lea r8,[rip+valbuf]
+    call wsprintfA
+    T 312,160,axisbuf,MUTED
     mov eax,[rsp+96]
     sub eax,24
     xor edx,edx
@@ -45,7 +51,10 @@ enter render_sensor_page
     mov eax,[rsp+112]
     lea rdx,[rip+render_sensors]
     mov r8d,[rdx+rax*4]
-    test r8d,r8d
+    test eax,eax
+    jnz 1f
+    mov r8d,[rdx+24]
+1:  test r8d,r8d
     js sensor_tile_na
     cmp eax,2
     jne 2f
@@ -126,13 +135,21 @@ sensor_hist_plot:
     lea rdx,[rip+render_sensor_history]
     add rax,rdx
     mov [rsp+112],rax
-    mov dword ptr [rip+scale],150
+    # Explicit unit and series identity; never inherit a previous page's metadata.
+    mov dword ptr [rip+inspect_enabled],1
+    mov qword ptr [rip+inspect_pair_ptr],0
+    mov dword ptr [rip+rateflag],UNIT_CELSIUS
+    mov dword ptr [rip+scale],100
     cmp dword ptr [rsp+104],0
-    je sensor_hist_grid
+    je 1f
+    mov dword ptr [rip+rateflag],UNIT_WATTS
     mov dword ptr [rip+scale],50
-    mov rcx,rax
+1:  mov rcx,rax
     call find_scale_ptr
+    # Round up in 50-unit steps; avoid overflowing on invalid extreme values.
     mov eax,[rip+scale]
+    cmp eax,2147483599
+    ja sensor_hist_grid
     add eax,49
     xor edx,edx
     mov ecx,50
@@ -150,15 +167,11 @@ sensor_hist_axis:
     R [rip+gx],[rsp+124],[rip+gw],1,GRID
     mov eax,2
     sub eax,[rsp+120]
-    imul eax,[rip+scale]
-    shr eax,1
-    mov r8d,eax
-    lea rcx,[rip+valbuf]
-    lea rdx,[rip+disk_temp_fmt]
-    cmp dword ptr [rsp+104],0
-    je 1f
-    lea rdx,[rip+sensor_power_fmt]
-1:  call wsprintfA
+    mov ecx,[rip+scale]
+    mul rcx
+    shr rax,1
+    mov edx,[rip+rateflag]
+    call format_value_raw
     mov ecx,[rsp+108]
     add ecx,10
     mov edx,[rsp+124]
@@ -180,28 +193,28 @@ leave
 nav_sensors: .asciz "06 / SENSORS"
 sensor_hist_temp: .asciz "GPU TEMP #0 / HISTORY"
 sensor_hist_power: .asciz "GPU POWER #0 / HISTORY"
-sensor_hist_time: .asciz "120 SAMPLES / NOW >"
+sensor_hist_time: .asciz "~120s AGO / NOW"
 sensor_studio_hint: .asciz "H: OVERLAY STUDIO / O: TOGGLE HUD"
 sensor_title: .asciz "06 / HARDWARE SENSORS"
-sensor_sub: .asciz "NVML / OPTIONAL NVIDIA DRIVER TELEMETRY"
-sensor_identity: .asciz "NVIDIA INDEX 0 / NOT MAPPED TO THE DXGI DEVICE LIST"
-sensor_count_label: .asciz "NVML DEVICE COUNT"
-sensor_temperature_label: .asciz "NVIDIA #0 / TEMPERATURE"
-sensor_power_label: .asciz "NVIDIA #0 / POWER"
-sensor_graphics_label: .asciz "NVIDIA #0 / GRAPHICS CLOCK"
-sensor_memory_label: .asciz "NVIDIA #0 / MEMORY CLOCK"
-sensor_fan_label: .asciz "NVIDIA #0 / FAN"
+sensor_sub: .asciz "SOURCE / NVIDIA NVML"
+sensor_identity_fmt: .asciz "NVML #0 / FB USED %s / SEPARATE ADAPTER INDEX"
+sensor_count_label: .asciz "GPU #0 / NVML LOAD"
+sensor_temperature_label: .asciz "GPU #0 / TEMPERATURE"
+sensor_power_label: .asciz "GPU #0 / POWER"
+sensor_graphics_label: .asciz "GPU #0 / GRAPHICS CLOCK"
+sensor_memory_label: .asciz "GPU #0 / MEMORY CLOCK"
+sensor_fan_label: .asciz "GPU #0 / FAN"
 sensor_power_fmt: .asciz "%u W"
 sensor_mhz_fmt: .asciz "%u MHz"
-disk_temp_fmt: .asciz "%u C"
+disk_temp_fmt: .asciz "%u \302\260C"
 disk_temp_label: .asciz "TEMP / 15 TICKS"
 disk_sensor_label: .asciz "STORAGE / TEMPERATURE"
-disk_sensor_off_text: .asciz "OFF / D ENABLES OPTIONAL POLLING"
-disk_sensor_on_text: .asciz "ON / D DISABLES / SEE INDIVIDUAL DISK PAGE"
-disk_sensor_note: .asciz "Read-only, driver-dependent. Polling may wake sleeping disks."
+disk_sensor_off_text: .asciz "OFF / PRESS D TO ENABLE"
+disk_sensor_on_text: .asciz "ON / PRESS D TO DISABLE / SEE DISK PAGE"
+disk_sensor_note: .asciz "Driver-dependent. Polling may wake sleeping disks."
 hud_keys_hint: .asciz "O: HUD / CTRL+SHIFT+B: BACKGROUND / TRAY MENU"
 hud_keys_hint2: .asciz "CTRL+SHIFT+P: PRESET / K: CORNER / A: ALPHA (SAME MODIFIERS)"
 .p2align 3
 sensor_labels: .quad sensor_count_label,sensor_temperature_label,sensor_power_label,sensor_graphics_label,sensor_memory_label,sensor_fan_label
-sensor_formats: .quad num_fmt,disk_temp_fmt,sensor_power_fmt,sensor_mhz_fmt,sensor_mhz_fmt,fmt_pct
+sensor_formats: .quad fmt_pct,disk_temp_fmt,sensor_power_fmt,sensor_mhz_fmt,sensor_mhz_fmt,fmt_pct
 .text

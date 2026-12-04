@@ -1,5 +1,85 @@
 # Changelog
 
+## v0.10.0 — HUD preview / development
+- True 24-logical-pixel one-line minimal HUD; distinguish compact, advanced, full and dense presets. Retire Fan and Self WS HUD bits while preserving profile layout and other dashboard sensors.
+- Source-labelled estimated FPS, rolling average and 0.1% low; chronological 2048 interval ring/copy, warm-up thresholds, loss invalidation. FG is explicitly unavailable, not measured.
+- Save changed HUD profile after input/drag completion; no background writes or automatic capture. Keep explicit Save Now fallback.
+- Preserve v0.9.9.1 as the stable candidate. Native Windows visual and capture acceptance pending; no Dashboard redesign in this build.
+
+## 0.9.9.1 — RC audit follow-up
+
+- Move the mouse-coordinate leaf helper outside `wndproc`'s unwind region and pass packed coordinates explicitly. Nested direct calls must not inherit the caller's Win64 unwind description.
+- Add a source-boundary regression check and signed-coordinate/DPI tests using the real helper. Extend independent Windows SDK layout assertions to network, PDH, memory, DXGI, storage and UI structures.
+- Run the existing assembly/mock suite natively on Windows using installed LLVM/MSVC/SDK and Git's test-only libiconv; Linux remains supported. Verify embedded icon payloads and manifest identity against source. Preserve the original ICO when regenerating manifest resources.
+- No telemetry, profile, rendering/layout or feature changes. See `docs/RC-AUDIT.md` for measured verification and remaining Windows gates; this is not v1.0 or a public release.
+
+## 0.9.9 — Release Candidate
+
+- Budget worker wait using QPC elapsed time, retaining a full interruptible wait on timing failure/overrun; no catch-up loops.
+- Reclaim a non-CPU registry slot only at capacity, after 120 missing publications and only if not observed in the current collection. Reset all per-device history, metadata, baseline, instrument and temperature-cache state. Guard UI selected identity across snapshots. Overflow status reflects the current collection.
+- Add regression tests for wait arithmetic, actual mocked wait budget, registry expiry, reset, CPU/current-device protection and selection changes. Maintain feature freeze; real Windows acceptance remains outstanding.
+
+## 0.9.8 — Reliability & UX
+
+- Preserve Unicode network/DXGI names as bounded UTF-8; render via UTF-16 GDI and measure clipped labels without splitting surrogate pairs.
+- Scale initial/minimum window dimensions for DPI and cap to monitor work area. Restrict wheel navigation to sidebar; best-effort duplicate-window restore without relaxing UIPI or masking failed elevated handoffs.
+- Share one QPC timestamp and frequency for network rate calculations; label Ethernet/Wi-Fi scope explicitly.
+- Grow PDH wildcard buffer only on MORE_DATA (1 MiB initial, 8 MiB cap, one retry), free heap allocation on replacement/shutdown.
+- Initialize ETW query flag; clarify common ETW errors and Studio text. Preserve profile, icon, layout, no extra panels or threads.
+- Mocked Unicode/geometry/rate/buffer tests and existing regressions pass; Windows acceptance pending. Registry reuse, worker cadence, VPN/WWAN and one-line HUD deferred.
+
+## 0.9.7 — Hardening
+
+- Embed asInvoker/PerMonitorV2 manifest and System32-only dependent-load flag; independently inspect PE and add SDK layout assertions.
+- Use deterministic linking (`/brepro`) in both build scripts and compare two clean CI builds.
+- Enforce one instance per Windows session; bounded 15 s wait only for a validated elevated restart, release after cleanup.
+- Stable per-session ETW name and GUID; query collision, refuse foreign GUID, stop/retry once. No sweeping old sessions.
+- Show live/pause/capture/disk-sensor state in the existing footer; ignore Ctrl/Alt local shortcuts and correct outdated Studio text.
+- Mock regression and PE tests pass. Actual Windows loader, UAC, DPI and ETW recovery pending. No signature, no new runtime dependency, no change to existing telemetry/statistics or original icon.
+
+## 0.9.6 — Telemetry Accuracy
+
+- Preserve PDH busiest-engine semantics; clarify HUD label.
+- Optional NVML utilization and framebuffer usage on existing Sensors page; independent index and no substitution for PDH.
+- Optional PDH shared GPU memory per adapter, separate from dedicated usage.
+- Commit Peak in existing RAM header; reject inconsistent physical memory capacity and clear self-monitoring values explicitly before each query.
+- Extend tests for invalid/missing provider values, shared versus dedicated memory, and 1% low boundary cases. Frame capture and HUD layout unchanged. Windows verification pending.
+
+## 0.9.5 — UI Polish
+
+- Fix stale inspector units for sensor histories; explicitly register temperature and power, clear paired-channel state and enable inspection.
+- Share the unit formatter across sensor axes and hover statistics; use consistent sensor suffixes in HUD and dashboard.
+- Improve sensor scale, footer, CPU topology and memory labels; identify history offsets as sample counts.
+- Test actual tooltip strings for both sensors, transitions from paired plots, missing data, compact and wide layouts.
+- Preserve sampling, ETW, UAC, HUD buffering, profile and icon. Windows visual validation remains pending.
+
+## 0.9.4 — Buffered HUD
+
+- Render the live HUD to a reusable offscreen GDI surface and publish with one BitBlt instead of drawing intermediate stages into the window DC.
+- Share the existing allocation, release and copy helpers with the dashboard; keep HUD dimensions and resources independent.
+- Free the HUD surface on hide/exit; skip incomplete paints on allocation failure. Keep transparency, presets, ETW, on-demand elevation and icon unchanged.
+- Add mock tests for draw destination, presentation order, 120 paints without allocation, resize, SaveDC/bitmap failure and resource release. Actual Windows compositor behavior still requires testing.
+
+## 0.9.3 — On-demand elevation
+
+- On actual ETW access denial, offer an in-app elevated restart for a non-elevated token, using Unicode ShellExecuteW/runas. Cancellation or launch failure keeps the current monitor and restores hotkeys. No automatic elevation loop.
+- Transfer the validated current 40-byte HUD profile, visibility and source mode in a fixed command-line argument; start capture once in the replacement process. No implicit registry writes.
+- Preserve the icon, provider filters and statistics, no new runtime dependency or thread. Mock tests cover success, refusal, invalid arguments, hotkey recovery and capture/HUD restoration; live UAC not tested.
+
+## 0.9.2 — Compact HUD
+
+- Move source-labelled frame cadence, mean interval in ms and 1% low above hardware metrics. Preserve N/A and loss states.
+- Add STRIP, a compact three-column preset using the existing renderer and 14-bit mask, default CPU/GPU/RAM; no additional provider or thread. Preserve old profiles and icon.
+- Test profile round-trip, headline ordering, full custom mask and foreground/Alt+Tab target reacquisition with mocked Win32. Live DXGI confirmed in v0.9.1 menu; v0.9.2 runtime and kernel/Vulkan validation pending.
+
+## 0.9.1 — Stabilization
+
+- Correct the ETW x64 consumer layout (448 bytes; BufferCallback 400, EventRecordCallback 424). Replace offset-mirroring mocks with typed field checks and add a real SDK ABI compile check to Windows CI.
+- Add minimal per-provider session counters for raw events, descriptor matches, target PID matches and stored intervals; report failing ETW stage.
+- Read QPC after taking the frame history snapshot; test interleaved event delivery.
+- Remove unused core array and duplicate GPU/VRAM aggregate calculations; derive snapshot size from labels.
+- Consolidate current instructions. No new runtime dependencies or UI modes; original icon retained. Live Windows ETW verification remains required.
+
 ## 0.9.0 — Multi-source Frame Analyzer Preview
 
 - Add independent modern DxgKrnl Present_Info provider alongside DXGI. Kernel completion cadence is a candidate signal for Vulkan/OpenGL/D3D9/DXVK, not validated FPS.

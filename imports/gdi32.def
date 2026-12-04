@@ -6,7 +6,8 @@ EXPORTS
     SetDCBrushColor
     PatBlt
     SetTextColor
-    TextOutA
+    TextOutW
+    GetTextExtentPoint32W
     CreateCompatibleDC
     CreateCompatibleBitmap
     SaveDC

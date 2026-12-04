@@ -19,7 +19,7 @@ sensor_resolve:
     lea rdx,[rip+nvml_functions]
     mov [rdx+rcx*8],rax
     inc dword ptr [rsp+96]
-    cmp dword ptr [rsp+96],9
+    cmp dword ptr [rsp+96],11
     jb sensor_resolve
     cmp qword ptr [rip+nvml_functions],0
     je sensor_init_fail
@@ -53,13 +53,13 @@ enter shutdown_sensors
 2: leave
 clear_sensors:
     lea rax,[rip+sensor_values]
-    mov ecx,6
+    mov ecx,8
 1:  mov dword ptr [rax],-1
     add rax,4
     dec ecx
     jnz 1b
     ret
-# Six dwords: count, temperature C, power mW, graphics MHz, memory MHz, fan %.
+# Eight dwords: count, temperature C, power mW, graphics MHz, memory MHz, fan %, vendor GPU activity %, vendor FB used MiB.
 enter sample_sensors
     call clear_sensors
     cmp dword ptr [rip+nvml_ready],0
@@ -114,6 +114,37 @@ sensor_next:
     inc dword ptr [rsp+112]
     cmp dword ptr [rsp+112],5
     jb sensor_query
+    # Optional independent vendor metrics. Never substitute them for PDH.
+    mov rax,[rip+nvml_functions+72]
+    test rax,rax
+    jz sensor_fb
+    mov rcx,[rsp+104]
+    lea rdx,[rsp+112] # nvmlUtilization_t: two uint32
+    call rax
+    test eax,eax
+    jnz sensor_fb
+    mov eax,[rsp+112]
+    cmp eax,100
+    ja sensor_fb
+    mov [rip+sensor_values+24],eax
+sensor_fb:
+    mov rax,[rip+nvml_functions+80]
+    test rax,rax
+    jz sensor_sample_end
+    mov rcx,[rsp+104]
+    lea rdx,[rsp+96] # nvmlMemory_t: total, free, used; handle loaded before overwrite
+    call rax
+    test eax,eax
+    jnz sensor_sample_end
+    cmp qword ptr [rsp+96],0
+    je sensor_sample_end
+    mov rax,[rsp+112]
+    cmp rax,[rsp+96]
+    ja sensor_sample_end
+    shr rax,20
+    cmp rax,0x7fffffff
+    ja sensor_sample_end
+    mov [rip+sensor_values+28],eax
 sensor_sample_end:
 leave
 .section .rdata,"dr"
@@ -126,13 +157,15 @@ nvml_temp_name: .asciz "nvmlDeviceGetTemperature"
 nvml_power_name: .asciz "nvmlDeviceGetPowerUsage"
 nvml_clock_name: .asciz "nvmlDeviceGetClockInfo"
 nvml_fan_name: .asciz "nvmlDeviceGetFanSpeed"
+nvml_util_name: .asciz "nvmlDeviceGetUtilizationRates"
+nvml_mem_name: .asciz "nvmlDeviceGetMemoryInfo"
 .p2align 3
-nvml_names: .quad nvml_init_name,nvml_shutdown_name,nvml_count_name,nvml_handle_name,nvml_temp_name,nvml_power_name,nvml_clock_name,nvml_clock_name,nvml_fan_name
+nvml_names: .quad nvml_init_name,nvml_shutdown_name,nvml_count_name,nvml_handle_name,nvml_temp_name,nvml_power_name,nvml_clock_name,nvml_clock_name,nvml_fan_name,nvml_util_name,nvml_mem_name
 nvml_limits: .long 150,2000000,100000,100000,100
 .bss
 .p2align 3
 nvml_module: .zero 8
-nvml_functions: .zero 72
+nvml_functions: .zero 88
 nvml_ready: .zero 4
 .text
 # Disk temperature: opt-in because polling may wake sleeping drives.

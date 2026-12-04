@@ -44,24 +44,11 @@ enter refresh_dxgi
     mov [rdx+8],eax
     mov eax,[r8+304]
     mov [rdx+12],eax
-    xor ecx,ecx
- dxgi_name:
-    movzx eax,word ptr [r8+rcx*2]
-    test eax,eax
-    jz dxgi_name_end
-    cmp eax,32
-    jb dxgi_replace
-    cmp eax,126
-    jbe dxgi_char
- dxgi_replace:
-    mov eax,'?'
- dxgi_char:
-    mov [rdx+rcx+16],al
-    inc ecx
-    cmp ecx,95
-    jb dxgi_name
- dxgi_name_end:
-    mov byte ptr [rdx+rcx+16],0
+    lea rcx,[rip+dxgi_desc]
+    lea r8,[rdx+16]
+    mov edx,128
+    mov r9d,96
+    call name_utf8
     inc dword ptr [rip+dxgi_count]
  dxgi_release_adapter:
     mov rcx,[rsp+112]

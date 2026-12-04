@@ -8,7 +8,8 @@ clear_instrument:
     add rax,4
     dec ecx
     jnz 1b
-    mov qword ptr [rip+self_cpu_bp],-1
+    mov dword ptr [rip+self_cpu_bp],-1
+    mov dword ptr [rip+self_ws_mib],-1
     mov dword ptr [rip+self_private_mib],-1
     ret
 # RCX registry record pointer -> associated extra fields.
@@ -82,6 +83,9 @@ sat_dword:
 # Sample self CPU as basis points of total machine CPU capacity, not of one core.
 # Wall-time in ms, CPU FILETIME in 100ns. Working set and private commit in MiB.
 enter sample_self
+    mov dword ptr [rip+self_cpu_bp],-1
+    mov dword ptr [rip+self_ws_mib],-1
+    mov dword ptr [rip+self_private_mib],-1
     mov rcx,-1 # current process pseudo-handle
     lea rdx,[rip+self_create]
     lea r8,[rip+self_exit]
@@ -149,7 +153,7 @@ enter sample_disk_instrument
     mov edx,0x1200
     call read_array
     mov [rsp+104],eax
-    lea rax,[rip+array_buffer]
+    mov rax,[rip+array_ptr]
     mov [rsp+112],rax
 1:  cmp dword ptr [rsp+104],0
     je 6f

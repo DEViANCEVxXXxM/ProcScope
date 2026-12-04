@@ -1,5 +1,10 @@
 LIBRARY kernel32.dll
 EXPORTS
+    GetProcessHeap
+    HeapAlloc
+    HeapFree
+    WideCharToMultiByte
+    MultiByteToWideChar
     GetModuleHandleA
     ExitProcess
     GetSystemTimes
@@ -29,3 +34,9 @@ EXPORTS
     GetCurrentProcessId
     QueryPerformanceCounter
     QueryPerformanceFrequency
+    GetModuleFileNameW
+    GetCommandLineW
+    LocalFree
+    CreateMutexA
+    ReleaseMutex
+    ProcessIdToSessionId

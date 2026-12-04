@@ -1,7 +1,7 @@
 """Rebuild the native icon resources using Python stdlib (optional dev step)."""
 from pathlib import Path
-from struct import pack
-import zlib
+from struct import pack, unpack_from
+import zlib, sys
 root = Path(__file__).resolve().parent
 
 def dib(n):
@@ -31,7 +31,15 @@ sizes=(16,32,48,64); data=[dib(n) if n<=32 else png(n) for n in sizes]
 header=pack('<HHH',0,1,len(sizes));off=6+16*len(sizes); entries=b''
 for n,d in zip(sizes,data):
     entries+=pack('<BBBBHHII',n,n,0,0,1,32,len(d),off);off+=len(d)
-(root/'ProcScope.ico').write_bytes(header+entries+b''.join(data))
+if '--resources-only' in sys.argv:
+    # Keep the approved ICO byte-for-byte when only the manifest changes.
+    ico = (root/'ProcScope.ico').read_bytes()
+    header = ico[:6]
+    entries = [unpack_from('<BBBBHHII', ico, 6+16*i) for i in range(unpack_from('<H', ico, 4)[0])]
+    sizes = [e[0] or 256 for e in entries]
+    data = [ico[e[7]:e[7]+e[6]] for e in entries]
+else:
+    (root/'ProcScope.ico').write_bytes(header+entries+b''.join(data))
 # Standard Win32 .res record: numeric type/name; DWORD alignment.
 def record(t,i,d,flags=0x1030):
     return pack('<IIHHHHIHHII',len(d),32,0xffff,t,0xffff,i,0,flags,0,0,0)+d+bytes((-len(d))%4)
@@ -41,4 +49,5 @@ for i,(n,d) in enumerate(zip(sizes,data),1):
     res+=record(3,i,d)
     group+=pack('<BBBBHHIH',n,n,0,0,1,32,len(d),i)
 res+=record(14,101,group)
+res+=record(24,1,(root/'ProcScope.manifest').read_bytes())
 (root/'ProcScope.res').write_bytes(res)

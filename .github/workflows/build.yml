@@ -18,9 +18,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld
       - name: Build Windows x64 executable
-        run: sh build.sh
+        run: |
+          sh build.sh
+          cp ProcScope.exe /tmp/ProcScope-first.exe
+          rm -rf build
+          sh build.sh
+          cmp /tmp/ProcScope-first.exe ProcScope.exe
       - name: Test telemetry and PE structure
         run: |
+          python3 tests/verify_asm.py
           python3 tests/run_linux.py
           python3 tests/verify_pe.py ProcScope.exe
       - name: Stage artifact
@@ -34,3 +40,16 @@ jobs:
           name: ProcScope-windows-x64
           path: dist/
           if-no-files-found: error
+  windows-abi:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify ETW and PE structure layout against the Windows SDK
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64
+          if errorlevel 1 exit /b 1
+          cl /nologo /std:c11 /Zs tests\etw_abi.c

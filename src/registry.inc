@@ -1,5 +1,5 @@
-# Session-local append-only device registry. Worker owns writes. Stable slots;
-# disconnected devices retain history and receive gaps. No recycling within a session.
+# Session-local device registry. Worker owns writes. Stable slots until full;
+# non-CPU slots can be reused only after 120 consecutive missing publications.
 # kind: 1 logical CPU, 2 disk, 3 network, 4 GPU; two independent int32 channels.
 # record: kind/value1/value2/seen, key[96], history1[120], history2[120],
 # network baseline (rx,tx,tick,sequence), display[96], padding.
@@ -44,8 +44,45 @@ reg_next:
     jmp reg_search
 reg_new:
     cmp r9d,REG_CAP
-    jae reg_full
+    jae reg_reclaim
     inc dword ptr [rip+registry_count]
+    jmp reg_init
+reg_reclaim:
+    lea r8,[rip+registry_records]
+    xor r9d,r9d
+reg_reclaim_scan:
+    cmp dword ptr [r8],1 # never reclaim CPU topology records
+    je reg_reclaim_next
+    cmp dword ptr [r8+12],0 # already observed this collection?
+    jne reg_reclaim_next
+    cmp dword ptr [r8+1212],120
+    jae reg_reclaim_found
+reg_reclaim_next:
+    add r8,REG_SIZE
+    inc r9d
+    cmp r9d,REG_CAP
+    jb reg_reclaim_scan
+    jmp reg_full
+reg_reclaim_found:
+    lea rdx,[rip+disk_sensor_cache]
+    mov dword ptr [rdx+r9*4],-1
+    mov eax,r9d
+    shl eax,5
+    lea rdx,[rip+instrument_records]
+    add rdx,rax
+    mov ecx,8
+1:  mov dword ptr [rdx],-1
+    add rdx,4
+    dec ecx
+    jnz 1b
+reg_init:
+    mov rdx,r8
+    mov ecx,REG_SIZE/8
+    xor eax,eax
+2:  mov [rdx],rax
+    add rdx,8
+    dec ecx
+    jnz 2b
     mov eax,[rsp+96]
     mov [r8],eax
     mov dword ptr [r8+4],-1
@@ -68,6 +105,7 @@ reg_history_init:
     jnz reg_history_init
 reg_found:
     mov dword ptr [r8+12],1
+    mov dword ptr [r8+1212],0
     mov rax,r8
     jmp reg_end
 reg_full:
@@ -78,6 +116,7 @@ reg_end:
 leave
 # Clear only current values, not history or identity.
 registry_clear:
+    mov dword ptr [rip+registry_overflow],0
     mov ecx,[rip+registry_count]
     lea rax,[rip+registry_records]
 reg_clear_loop:
@@ -98,6 +137,12 @@ registry_publish:
 reg_publish_loop:
     test ecx,ecx
     jz reg_publish_done
+    cmp dword ptr [rax+12],0
+    jne reg_publish_age_done
+    cmp dword ptr [rax+1212],120
+    jae reg_publish_age_done
+    inc dword ptr [rax+1212]
+reg_publish_age_done:
     mov r8d,[rax+4]
     mov [rax+rdx*4+112],r8d
     mov r8d,[rax+8]
@@ -113,7 +158,7 @@ enter sample_disk_devices
     mov edx,0x1400
     call read_array
     mov [rsp+104],eax
-    lea rax,[rip+array_buffer]
+    mov rax,[rip+array_ptr]
     mov [rsp+112],rax
 reg_disk_loop:
     cmp dword ptr [rsp+104],0
@@ -232,10 +277,11 @@ reg_engine_next:
     cmp dword ptr [rsp+96],4096
     jb reg_engine_loop
 leave
-# Process valid adapter-memory array before buffer is reused.
+# Process valid adapter-memory array before buffer is reused. EDX: 0 dedicated, 1 shared.
 enter registry_gpu_memory
     mov [rsp+96],ecx
-    lea rax,[rip+array_buffer]
+    mov [rsp+112],edx
+    mov rax,[rip+array_ptr]
     mov [rsp+104],rax
 reg_memory_loop:
     cmp dword ptr [rsp+96],0
@@ -254,7 +300,16 @@ reg_memory_loop:
     shr rcx,20
     cmp rcx,0x7fffffff
     ja reg_memory_next
+    cmp dword ptr [rsp+112],0
+    jne reg_memory_shared
     mov [rax+8],ecx
+    jmp reg_memory_next
+reg_memory_shared:
+    mov [rsp+120],ecx
+    mov rcx,rax
+    call instrument_slot
+    mov ecx,[rsp+120]
+    mov [rax+24],ecx
 reg_memory_next:
     add qword ptr [rsp+104],24
     dec dword ptr [rsp+96]
@@ -273,7 +328,7 @@ enter registry_core
     mov [rax+4],edx
 reg_core_done:
 leave
-# Network table pass. Stable full LUID hex key, human-readable alias (ASCII fallback).
+# Network table pass. Stable full LUID hex key, human-readable UTF-8 alias.
 # Includes disconnected hardware Ethernet/Wi-Fi; rates require consecutive up samples.
 enter registry_network
     mov rax,[rip+iftable]
@@ -281,7 +336,7 @@ enter registry_network
     mov [rsp+96],ecx
     add rax,8
     mov [rsp+104],rax
-    call GetTickCount64
+    mov rax,[rip+net_qpc]
     mov [rsp+112],rax
 reg_net_loop:
     cmp dword ptr [rsp+96],0
@@ -317,62 +372,41 @@ reg_net_hex:
     jz reg_net_next
     mov [rsp+120],rax
     mov rdx,[rsp+104]
-    # Alias begins at byte 28; bounded, always terminated. Keep identity separate.
+    # Alias and description are UTF-16, each bounded by MIB_IF_ROW2.
     cmp word ptr [rdx+28],0
     je reg_net_desc_only
-    xor ecx,ecx
-reg_net_alias:
-    movzx r8d,word ptr [rdx+28+rcx*2]
-    test r8d,r8d
-    jz reg_net_alias_end
-    cmp r8d,32
-    jb reg_net_alias_sub
-    cmp r8d,126
-    jbe reg_net_alias_char
-reg_net_alias_sub:
-    mov r8d,'?'
-reg_net_alias_char:
-    mov [rax+1104+rcx],r8b
-    inc ecx
-    cmp ecx,95
-    jb reg_net_alias
-reg_net_alias_end:
-    mov byte ptr [rax+1104+rcx],0
-    cmp ecx,91
-    jae reg_net_status
+    lea rcx,[rdx+28]
+    mov edx,257
+    lea r8,[rax+1104]
+    mov r9d,96
+    call name_utf8
+    mov rdx,[rsp+104]
+    mov r8,[rsp+120]
+    cmp eax,91
+    jae reg_net_status_reload
     cmp word ptr [rdx+542],0
-    je reg_net_status
-    mov byte ptr [rax+1104+rcx],' '
-    mov byte ptr [rax+1105+rcx],'/'
-    mov byte ptr [rax+1106+rcx],' '
-    add ecx,3
+    je reg_net_status_reload
+    mov byte ptr [r8+1104+rax],' '
+    mov byte ptr [r8+1105+rax],'/'
+    mov byte ptr [r8+1106+rax],' '
+    add eax,3
     jmp reg_net_desc_start
 reg_net_desc_only:
     cmp word ptr [rdx+542],0
     je reg_net_status
-    xor ecx,ecx
+    mov r8,rax
+    xor eax,eax
 reg_net_desc_start:
-    xor r9d,r9d
-reg_net_desc_loop:
-    movzx r8d,word ptr [rdx+542+r9*2]
-    test r8d,r8d
-    jz reg_net_desc_end
-    cmp ecx,95
-    jae reg_net_desc_end
-    cmp r8d,32
-    jb reg_net_desc_sub
-    cmp r8d,126
-    jbe reg_net_desc_char
-reg_net_desc_sub:
-    mov r8d,'?'
-reg_net_desc_char:
-    mov [rax+1104+rcx],r8b
-    inc ecx
-    inc r9d
-    jmp reg_net_desc_loop
-reg_net_desc_end:
-    mov byte ptr [rax+1104+rcx],0
+    lea rcx,[rdx+542]
+    lea r8,[r8+1104+rax]
+    mov edx,257
+    mov r9d,96
+    sub r9d,eax
+    call name_utf8
+reg_net_status_reload:
+    mov rax,[rsp+120]
 reg_net_status:
+    mov rdx,[rsp+104]
     mov rcx,rax
     call instrument_network
     mov rax,[rsp+120]
@@ -428,11 +462,13 @@ reg_net_next:
     jmp reg_net_loop
 reg_net_done:
 leave
-# RAX byte delta, RCX elapsed ms -> EAX KiB/s or -1.
+# RAX byte delta, RCX elapsed QPC ticks -> EAX KiB/s or -1.
 registry_rate:
     test rcx,rcx
     jz reg_rate_bad
-    mov r8d,1000
+    mov r8,[rip+net_freq]
+    test r8,r8
+    jz reg_rate_bad
     mul r8
     cmp rdx,rcx
     jae reg_rate_bad

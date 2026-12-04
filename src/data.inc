@@ -1,16 +1,23 @@
 .section .rdata,"dr"
 gpu_sensor_link: .asciz "S / SENSORS"
 classname: .asciz "ProcScopeNative"
-titlebar: .asciz "ProcScope / Hardware Telemetry 0.9.0"
+titlebar: .asciz "ProcScope / Hardware Telemetry 0.10.0"
 err_start: .asciz "Could not initialize ProcScope."
 mono: .asciz "Consolas"
 displayface: .asciz "Segoe UI"
 brand: .asciz "PROC//SCOPE"
-tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   009"
+tagline: .asciz "SYSTEM TELEMETRY   /   NATIVE X64   /   010.0"
 live_msg: .asciz "LIVE // 1s TICK"
 pause_msg: .asciz "PAUSED // HOLD"
 space_msg: .asciz "SPACE: PAUSE / RESUME"
-footer: .asciz "PS-009 / LOCAL / 120 SAMPLES / N/A = NO DATA"
+footer: .asciz "V0.10.0 / %s / %s%s"
+footer_live: .asciz "LIVE"
+footer_paused: .asciz "PAUSED"
+footer_etw_off: .asciz "ETW OFF"
+footer_etw_on: .asciz "ETW ON"
+footer_etw_error: .asciz "ETW ERROR"
+footer_disk_on: .asciz " / DISK TEMP ON"
+footer_empty: .asciz ""
 small_msg: .asciz "Increase window size to see the dashboard."
 axis_pct: .asciz "0-100% / ~120s .. NOW"
 axis_fmt: .asciz "0-%u KiB/s / AUTO"
@@ -29,7 +36,7 @@ sub_cpu: .asciz "TOTAL LOAD / SYSTEM TIMES"
 sub_ram: .asciz "PHYSICAL MEMORY LOAD"
 sub_gpu: .asciz "BUSIEST HARDWARE ENGINE"
 sub_disk: .asciz "ALL PHYSICAL DISKS"
-sub_net: .asciz "ALL HARDWARE INTERFACES"
+sub_net: .asciz "HARDWARE ETHERNET / WI-FI"
 sub_power: .asciz "BATTERY / SYSTEM STATUS"
 fmt_mem: .asciz "%u.%u / %u.%u GiB"
 fmt_vram: .asciz "%u MiB"
@@ -39,6 +46,7 @@ ac_offline: .asciz "AC OFFLINE"
 ac_unknown: .asciz "POWER STATUS UNKNOWN"
 gpu_path: .asciz "\\GPU Engine(*)\\Utilization Percentage"
 vram_path: .asciz "\\GPU Adapter Memory(*)\\Dedicated Usage"
+shared_gpu_path: .asciz "\\GPU Adapter Memory(*)\\Shared Usage"
 hex_chars: .ascii "0123456789ABCDEF"
 disk_dev_read_path: .asciz "\\PhysicalDisk(*)\\Disk Read Bytes/sec"
 disk_dev_write_path: .asciz "\\PhysicalDisk(*)\\Disk Write Bytes/sec"
@@ -127,6 +135,7 @@ topo_numa_fmt: .asciz "NUMA %u / GROUPS %u"
 topo_numa_uptime_fmt: .asciz "NUMA %u / GROUPS %u / UP %uh"
 str_fmt: .asciz "%s"
 capacity_pair_fmt: .asciz "%s / %s"
+shared_gpu_fmt: .asciz "SHARED %s"
 capacity_axis_fmt: .asciz "0 - %s / CAPACITY OR PEAK"
 rate_axis_fmt: .asciz "0 - %s / AUTO"
 tick_100: .asciz "100"
@@ -138,7 +147,9 @@ topo_freq_na: .asciz "CLOCK N/A"
 topo_unknown: .asciz "TOPOLOGY UNAVAILABLE"
 mem_capacity_title: .asciz "PHYSICAL CAPACITY / USED VS AVAILABLE"
 mem_available: .asciz "AVAILABLE"
+mem_used: .asciz "USED"
 mem_commit: .asciz "COMMITTED"
+mem_peak_fmt: .asciz "COMMIT PEAK %s"
 mem_limit: .asciz "COMMIT LIMIT"
 mem_cache: .asciz "SYSTEM CACHE"
 mem_paged: .asciz "PAGED POOL"
@@ -153,8 +164,8 @@ one_hundred: .double 100.0
 disk_iops_path: .asciz "\\PhysicalDisk(*)\\Disk Transfers/sec"
 disk_latency_path: .asciz "\\PhysicalDisk(*)\\Avg. Disk sec/Transfer"
 disk_idle_path: .asciz "\\PhysicalDisk(*)\\% Idle Time"
-ins_tick_fmt: .asciz "T - %u ticks"
-ins_sample_fmt: .asciz "T - %u ticks / %s"
+ins_tick_fmt: .asciz "-%u samples"
+ins_sample_fmt: .asciz "-%u samples / %s"
 ins_min: .asciz "MIN"
 ins_avg: .asciz "AVG"
 ins_peak: .asciz "PEAK"
@@ -200,8 +211,8 @@ topo_smt_inactive: .asciz "SMT INACTIVE"
 topo_cache_line: .asciz "L%u %u KiB"
 topo_cache_na_line: .asciz "L%u N/A"
 topo_socket_line: .asciz "SOCKETS %u"
-topo_numa_line: .asciz "NUMA %u"
-topo_group_line: .asciz "GROUPS %u"
+topo_numa_line: .asciz "NUMA NODES %u"
+topo_group_line: .asciz "CPU GROUPS %u"
 topo_unknown_short: .asciz "N/A"
 topo_clock_label: .asciz "OS REPORTED CLOCK"
 topo_clock_line: .asciz "%u MHz"
@@ -254,6 +265,8 @@ iftable: .zero 8
 net_prev_rx: .zero 8
 net_prev_tx: .zero 8
 net_prev_tick: .zero 8
+net_qpc: .zero 8
+net_freq: .zero 8
 net_hash: .zero 8
 net_count: .zero 8
 cpu_ready: .zero 4
@@ -268,7 +281,6 @@ sample_count: .zero 4
 values: .zero 36
 history: .zero 4320
 core_count: .zero 4
-core_values: .zero 256
 ram_used_mib: .zero 4
 ram_total_mib: .zero 4
 ac_state: .zero 4
@@ -278,16 +290,18 @@ registry_records: .zero REG_CAP*REG_SIZE
 cpu_mhz: .zero 4
 cpu_max_mhz: .zero 4
 uptime_min: .zero 4
-mem_extra: .zero 32
+mem_extra: .zero 36
 self_cpu_bp: .zero 4
 self_ws_mib: .zero 4
 self_private_mib: .zero 4
 instrument_records: .zero REG_CAP*32
-sensor_values: .zero 24
+sensor_values: .zero 32
 sensor_history: .zero 960 # temperature C, power W; same ring slot
 snapshot_end:
-.if (snapshot_end-snapshot_begin) != SNAP_BYTES
-.error "Snapshot ABI size mismatch"
+.equ SNAP_BYTES,snapshot_end-snapshot_begin
+.equ SNAP_DWORDS,SNAP_BYTES/4
+.if SNAP_BYTES % 4
+.error "Snapshot must be DWORD aligned"
 .endif
 .p2align 3
 published: .zero SNAP_BYTES
@@ -296,12 +310,12 @@ render_snapshot: .zero SNAP_BYTES
 .equ render_history,render_snapshot+(history-snapshot_begin)
 .equ render_next_slot,render_snapshot+(next_slot-snapshot_begin)
 .equ render_core_count,render_snapshot+(core_count-snapshot_begin)
-.equ render_core_values,render_snapshot+(core_values-snapshot_begin)
 .equ render_ram_used,render_snapshot+(ram_used_mib-snapshot_begin)
 .equ render_ram_total,render_snapshot+(ram_total_mib-snapshot_begin)
 .equ render_registry_count,render_snapshot+(registry_count-snapshot_begin)
 .equ render_registry_overflow,render_snapshot+(registry_overflow-snapshot_begin)
 .equ render_registry_records,render_snapshot+(registry_records-snapshot_begin)
+.equ published_registry_records,published+(registry_records-snapshot_begin)
 .equ render_cpu_mhz,render_snapshot+(cpu_mhz-snapshot_begin)
 .equ render_cpu_max_mhz,render_snapshot+(cpu_max_mhz-snapshot_begin)
 .equ render_uptime_min,render_snapshot+(uptime_min-snapshot_begin)
@@ -323,6 +337,7 @@ snapshot_ready: .zero 4
 published_generation: .zero 4
 gpu_handle: .zero 8
 vram_handle: .zero 8
+shared_gpu_handle: .zero 8
 core_handle: .zero 8
 disk_dev_read: .zero 8
 disk_dev_write: .zero 8
@@ -332,6 +347,9 @@ array_count: .zero 4
 .p2align 3
 # Bounded static workspaces; no allocation during collection.
 array_buffer: .zero 1048576
+.p2align 3
+array_ptr: .zero 8
+array_capacity: .zero 4
 gpu_keys: .zero 32768
 gpu_sums: .zero 16384
 basew: .zero 4
@@ -421,7 +439,6 @@ nav_cellw: .zero 4
 nav_cellh: .zero 4
 nav_matrix_rows: .zero 4
 nav_core_total: .zero 4
-nav_clip: .zero 128
 area_points: .zero 122*8
 area_n: .zero 4
 area_i: .zero 4

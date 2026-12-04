@@ -192,7 +192,7 @@ leave
 # PERFORMANCE_INFORMATION x64: 104 bytes. Convert page counts to MiB with overflow checks.
 enter sample_memory_extra
     lea r8,[rip+mem_extra]
-    mov ecx,8
+    mov ecx,9
  mem_extra_clear:
     mov dword ptr [r8+rcx*4-4],-1
     dec ecx
@@ -230,5 +230,13 @@ enter sample_memory_extra
     mov [r10+24],eax
     mov eax,[r9+88] # HandleCount
     mov [r10+28],eax
+    mov rax,[r9+24] # CommitPeak, pages since boot
+    mul r8
+    test rdx,rdx
+    jnz mem_extra_done
+    shr rax,20
+    cmp rax,0x7fffffff
+    ja mem_extra_done
+    mov [r10+32],eax
  mem_extra_done:
 leave

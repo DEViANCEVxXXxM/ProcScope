@@ -24,6 +24,10 @@ enter init_background
     mov dword ptr [rip+tray_data+44],0x706f6353 # Scop
     mov byte ptr [rip+tray_data+48],'e'
     call tray_add
+    call register_hotkeys
+leave
+enter register_hotkeys
+    mov dword ptr [rip+hotkey_mask],0
     mov dword ptr [rsp+96],0
 1:  mov eax,[rsp+96]
     mov ecx,eax
@@ -47,7 +51,7 @@ enter tray_add
     call Shell_NotifyIconA
     mov [rip+tray_ready],eax
 leave
-enter cleanup_background
+enter release_hotkeys
     mov dword ptr [rsp+96],1
 1:  mov rcx,[rip+window]
     mov edx,[rsp+96]
@@ -55,6 +59,11 @@ enter cleanup_background
     inc dword ptr [rsp+96]
     cmp dword ptr [rsp+96],6
     jb 1b
+    mov dword ptr [rip+hotkey_mask],0
+leave
+enter cleanup_background
+    call hud_free_buffer
+    call release_hotkeys
     mov ecx,2
     lea rdx,[rip+tray_data]
     call Shell_NotifyIconA
@@ -266,6 +275,7 @@ enter toggle_hud
     mov rcx,[rip+hud_window]
     xor edx,edx
     call ShowWindow
+    call hud_free_buffer
     jmp 3f
 2:  call hud_monitor
     call hud_layout
@@ -276,7 +286,10 @@ enter toggle_hud
 3: leave
 enter hud_cycle_preset
     inc dword ptr [rip+hud_preset]
-    and dword ptr [rip+hud_preset],3
+    cmp dword ptr [rip+hud_preset],5
+    jb 2f
+    mov dword ptr [rip+hud_preset],0
+2:
     call hud_apply_preset
     mov dword ptr [rip+studio_status],0
     cmp dword ptr [rip+hud_visible],0
@@ -320,14 +333,17 @@ enter background_command
 2:  cmp ecx,3
     jne 3f
     call hud_cycle_preset
+    call profile_autosave
     jmp 7f
 3:  cmp ecx,4
     jne 4f
     call hud_cycle_corner
+    call profile_autosave
     jmp 7f
 4:  cmp ecx,5
     jne 5f
     call hud_cycle_alpha
+    call profile_autosave
     jmp 7f
 5:  cmp ecx,6
     jne 7f
@@ -417,8 +433,59 @@ enter hud_draw
     mov edx,[rsp+104]
     call RestoreDC
 hud_restore_globals:
-    mov rax,[rsp+96]
-    mov [rip+drawdc],rax
+    mov rcx,[rsp+96]
+    mov [rip+drawdc],rcx
+leave
+# One small reusable HUD surface, independent from Dashboard surfaces.
+enter hud_free_buffer
+    lea rcx,[rip+hud_backdc]
+    call free_frame_buffer
+    mov dword ptr [rip+hud_buffer_w],0
+    mov dword ptr [rip+hud_buffer_h],0
+leave
+# RCX = paint DC. Draw offscreen, then publish with a single pixel copy.
+enter hud_paint_frame
+    mov [rsp+96],rcx
+    mov eax,[rip+hud_pixel_w]
+    test eax,eax
+    jle hud_paint_done
+    mov eax,[rip+hud_pixel_h]
+    test eax,eax
+    jle hud_paint_done
+    cmp eax,[rip+hud_buffer_h]
+    jne hud_resize_buffer
+    mov eax,[rip+hud_pixel_w]
+    cmp eax,[rip+hud_buffer_w]
+    je hud_have_size
+hud_resize_buffer:
+    call hud_free_buffer
+hud_have_size:
+    cmp qword ptr [rip+hud_backdc],0
+    jne hud_buffer_ready
+    lea rcx,[rip+hud_backdc]
+    mov rdx,[rsp+96]
+    mov r8d,[rip+hud_pixel_w]
+    mov r9d,[rip+hud_pixel_h]
+    call alloc_surface
+    test eax,eax
+    jz hud_paint_done # do not expose a partially drawn frame on allocation failure
+    mov eax,[rip+hud_pixel_w]
+    mov [rip+hud_buffer_w],eax
+    mov eax,[rip+hud_pixel_h]
+    mov [rip+hud_buffer_h],eax
+hud_buffer_ready:
+    mov rax,[rip+hud_backdc]
+    mov [rip+hud_dc],rax
+    call hud_draw
+    test eax,eax
+    jz hud_paint_done
+    mov rcx,[rsp+96]
+    mov rdx,[rip+hud_backdc]
+    mov r8d,[rip+hud_pixel_w]
+    mov r9d,[rip+hud_pixel_h]
+    call blit_surface
+hud_paint_done:
+    mov qword ptr [rip+hud_dc],0
 leave
 enter hud_proc
     mov [rsp+96],rcx
@@ -443,8 +510,8 @@ enter hud_proc
     call BeginPaint
     test rax,rax
     jz 6f
-    mov [rip+hud_dc],rax
-    call hud_draw
+    mov rcx,rax
+    call hud_paint_frame
     mov rcx,[rsp+96]
     lea rdx,[rip+hud_paint]
     call EndPaint
@@ -481,6 +548,9 @@ hud_bottom: .long 1080
 .p2align 3
 hud_window: .zero 8
 hud_dc: .zero 8
+hud_backdc: .zero 24 # DC, bitmap, original bitmap
+hud_buffer_w: .zero 4
+hud_buffer_h: .zero 4
 hud_paint: .zero 72
 hud_monitor_info: .zero 40
 hud_line: .zero 128

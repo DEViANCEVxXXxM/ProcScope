@@ -21,11 +21,12 @@ function Run-Tool($tool, [string[]]$arguments) {
     if ($LASTEXITCODE -ne 0) { throw "$tool failed ($LASTEXITCODE)" }
 }
 Run-Tool 'clang' @('--target=x86_64-pc-windows-msvc','-c','src/main.s','-I','src','-o','build/main.obj')
+Run-Tool 'clang' @('--target=x86_64-pc-windows-msvc','-c','src/loadcfg.s','-o','build/loadcfg.obj')
 $libs = @()
-Get-ChildItem imports/*.def | ForEach-Object {
+Get-ChildItem imports/*.def | Sort-Object Name | ForEach-Object {
     $lib = "build/$($_.BaseName).lib"
     Run-Tool 'lld-link' @('/lib',"/def:$($_.FullName)",'/machine:x64',"/out:$lib")
     $libs += $lib
 }
-Run-Tool 'lld-link' (@('/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/highentropyva','/out:ProcScope.exe','build/main.obj','resources/ProcScope.res') + $libs)
+Run-Tool 'lld-link' (@('/entry:start','/subsystem:windows','/machine:x64','/nodefaultlib','/dynamicbase','/nxcompat','/highentropyva','/brepro','/manifest:no','/out:ProcScope.exe','build/main.obj','build/loadcfg.obj','resources/ProcScope.res') + $libs)
 Get-Item ProcScope.exe | Select-Object Name,Length
